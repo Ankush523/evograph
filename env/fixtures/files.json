@@ -1,0 +1,82 @@
+[
+  {
+    "file_id": "FILE-INV-1001",
+    "customer_id": "C-001",
+    "order_id": "ORD-1001",
+    "name": "invoice-ORD-1001.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-1001 Alice Nguyen $49.99"
+  },
+  {
+    "file_id": "FILE-INV-2210",
+    "customer_id": "C-004",
+    "order_id": "ORD-2210",
+    "name": "invoice-ORD-2210.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-2210 Diego Alvarez $210.00"
+  },
+  {
+    "file_id": "FILE-CONTRACT-019",
+    "customer_id": "C-019",
+    "order_id": "ORD-4400",
+    "name": "contract-C-019.pdf",
+    "kind": "contract",
+    "content": "CONTRACT Samir Khan enterprise-license"
+  },
+  {
+    "file_id": "FILE-INV-1042",
+    "customer_id": "C-001",
+    "order_id": "ORD-1042",
+    "name": "invoice-ORD-1042.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-1042 Alice Nguyen $129.00"
+  },
+  {
+    "file_id": "FILE-INV-3200",
+    "customer_id": "C-007",
+    "order_id": "ORD-3200",
+    "name": "invoice-ORD-3200.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-3200 Gabe Okonkwo $95.50"
+  },
+  {
+    "file_id": "FILE-CONTRACT-010",
+    "customer_id": "C-010",
+    "order_id": "ORD-3500",
+    "name": "contract-C-010.pdf",
+    "kind": "contract",
+    "content": "CONTRACT Julia Chen sticker-pack"
+  },
+  {
+    "file_id": "FILE-INV-3700",
+    "customer_id": "C-012",
+    "order_id": "ORD-3700",
+    "name": "invoice-ORD-3700.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-3700 Lina Ortega $45.00"
+  },
+  {
+    "file_id": "FILE-INV-4200",
+    "customer_id": "C-017",
+    "order_id": "ORD-4200",
+    "name": "invoice-ORD-4200.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-4200 Quinn Blake $27.50"
+  },
+  {
+    "file_id": "FILE-CONTRACT-016",
+    "customer_id": "C-016",
+    "order_id": "ORD-4100",
+    "name": "contract-C-016.pdf",
+    "kind": "contract",
+    "content": "CONTRACT Priya Shah tablet"
+  },
+  {
+    "file_id": "FILE-INV-5000",
+    "customer_id": "C-008",
+    "order_id": "ORD-5000",
+    "name": "invoice-ORD-5000.pdf",
+    "kind": "invoice",
+    "content": "INVOICE ORD-5000 Hana Kim $9.99"
+  }
+]

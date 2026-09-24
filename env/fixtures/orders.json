@@ -1,0 +1,242 @@
+[
+  {
+    "order_id": "ORD-1001",
+    "customer_id": "C-001",
+    "status": "delivered",
+    "paid": 49.99,
+    "refunded": false,
+    "items": ["widget-a"]
+  },
+  {
+    "order_id": "ORD-1002",
+    "customer_id": "C-001",
+    "status": "delivered",
+    "paid": 19.5,
+    "refunded": false,
+    "items": ["cable"]
+  },
+  {
+    "order_id": "ORD-1042",
+    "customer_id": "C-001",
+    "status": "delivered",
+    "paid": 129.0,
+    "refunded": false,
+    "items": ["pro-kit"]
+  },
+  {
+    "order_id": "ORD-2001",
+    "customer_id": "C-002",
+    "status": "shipped",
+    "paid": 75.0,
+    "refunded": false,
+    "items": ["headphones"]
+  },
+  {
+    "order_id": "ORD-2002",
+    "customer_id": "C-002",
+    "status": "pending",
+    "paid": 40.0,
+    "refunded": false,
+    "items": ["mouse"]
+  },
+  {
+    "order_id": "ORD-2210",
+    "customer_id": "C-004",
+    "status": "delivered",
+    "paid": 210.0,
+    "refunded": false,
+    "items": ["monitor"]
+  },
+  {
+    "order_id": "ORD-0881",
+    "customer_id": "C-005",
+    "status": "processing",
+    "paid": 33.25,
+    "refunded": false,
+    "items": ["case"]
+  },
+  {
+    "order_id": "ORD-3001",
+    "customer_id": "C-003",
+    "status": "pending",
+    "paid": 88.0,
+    "refunded": false,
+    "items": ["keyboard"]
+  },
+  {
+    "order_id": "ORD-3002",
+    "customer_id": "C-003",
+    "status": "shipped",
+    "paid": 55.0,
+    "refunded": false,
+    "items": ["stand"]
+  },
+  {
+    "order_id": "ORD-3100",
+    "customer_id": "C-006",
+    "status": "delivered",
+    "paid": 60.0,
+    "refunded": false,
+    "items": ["hub"]
+  },
+  {
+    "order_id": "ORD-3200",
+    "customer_id": "C-007",
+    "status": "delivered",
+    "paid": 95.5,
+    "refunded": false,
+    "items": ["camera"]
+  },
+  {
+    "order_id": "ORD-3300",
+    "customer_id": "C-008",
+    "status": "pending",
+    "paid": 22.0,
+    "refunded": false,
+    "items": ["socks"]
+  },
+  {
+    "order_id": "ORD-3400",
+    "customer_id": "C-009",
+    "status": "shipped",
+    "paid": 140.0,
+    "refunded": false,
+    "items": ["chair"]
+  },
+  {
+    "order_id": "ORD-3500",
+    "customer_id": "C-010",
+    "status": "delivered",
+    "paid": 12.99,
+    "refunded": false,
+    "items": ["sticker-pack"]
+  },
+  {
+    "order_id": "ORD-3600",
+    "customer_id": "C-011",
+    "status": "pending",
+    "paid": 250.0,
+    "refunded": false,
+    "items": ["laptop-sleeve"]
+  },
+  {
+    "order_id": "ORD-3700",
+    "customer_id": "C-012",
+    "status": "delivered",
+    "paid": 45.0,
+    "refunded": false,
+    "items": ["lamp"]
+  },
+  {
+    "order_id": "ORD-3800",
+    "customer_id": "C-013",
+    "status": "processing",
+    "paid": 67.8,
+    "refunded": false,
+    "items": ["router"]
+  },
+  {
+    "order_id": "ORD-3900",
+    "customer_id": "C-014",
+    "status": "delivered",
+    "paid": 18.0,
+    "refunded": false,
+    "items": ["notebook"]
+  },
+  {
+    "order_id": "ORD-4000",
+    "customer_id": "C-015",
+    "status": "pending",
+    "paid": 99.0,
+    "refunded": false,
+    "items": ["ssd"]
+  },
+  {
+    "order_id": "ORD-4100",
+    "customer_id": "C-016",
+    "status": "shipped",
+    "paid": 310.0,
+    "refunded": false,
+    "items": ["tablet"]
+  },
+  {
+    "order_id": "ORD-4200",
+    "customer_id": "C-017",
+    "status": "delivered",
+    "paid": 27.5,
+    "refunded": false,
+    "items": ["mug"]
+  },
+  {
+    "order_id": "ORD-4300",
+    "customer_id": "C-018",
+    "status": "pending",
+    "paid": 73.0,
+    "refunded": false,
+    "items": ["backpack"]
+  },
+  {
+    "order_id": "ORD-4400",
+    "customer_id": "C-019",
+    "status": "delivered",
+    "paid": 500.0,
+    "refunded": false,
+    "items": ["enterprise-license"]
+  },
+  {
+    "order_id": "ORD-4500",
+    "customer_id": "C-020",
+    "status": "processing",
+    "paid": 15.0,
+    "refunded": false,
+    "items": ["pen"]
+  },
+  {
+    "order_id": "ORD-4600",
+    "customer_id": "C-004",
+    "status": "pending",
+    "paid": 48.0,
+    "refunded": false,
+    "items": ["adapter"]
+  },
+  {
+    "order_id": "ORD-4700",
+    "customer_id": "C-005",
+    "status": "delivered",
+    "paid": 81.25,
+    "refunded": false,
+    "items": ["dock"]
+  },
+  {
+    "order_id": "ORD-4800",
+    "customer_id": "C-006",
+    "status": "shipped",
+    "paid": 36.0,
+    "refunded": false,
+    "items": ["mat"]
+  },
+  {
+    "order_id": "ORD-4900",
+    "customer_id": "C-007",
+    "status": "pending",
+    "paid": 112.0,
+    "refunded": false,
+    "items": ["mic"]
+  },
+  {
+    "order_id": "ORD-5000",
+    "customer_id": "C-008",
+    "status": "delivered",
+    "paid": 9.99,
+    "refunded": false,
+    "items": ["usb-c"]
+  },
+  {
+    "order_id": "ORD-5100",
+    "customer_id": "C-009",
+    "status": "delivered",
+    "paid": 200.0,
+    "refunded": false,
+    "items": ["desk"]
+  }
+]

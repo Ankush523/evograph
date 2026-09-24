@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+.next/
+coverage/
+*.egg-info/
+.superpowers/
+demo_manifest.json
+evolve_metrics.json
+baseline_metrics.json

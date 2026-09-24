@@ -1,0 +1,142 @@
+[
+  {
+    "customer_id": "C-001",
+    "name": "Alice Nguyen",
+    "email": "alice@acme.test",
+    "last4": "4242",
+    "email_code": "A1B2"
+  },
+  {
+    "customer_id": "C-002",
+    "name": "Bob Rivera",
+    "email": "bob@acme.test",
+    "last4": "1111",
+    "email_code": "B2C3"
+  },
+  {
+    "customer_id": "C-003",
+    "name": "Carol Singh",
+    "email": "carol@acme.test",
+    "last4": "9999",
+    "email_code": "C3D4"
+  },
+  {
+    "customer_id": "C-004",
+    "name": "Diego Alvarez",
+    "email": "diego@acme.test",
+    "last4": "2222",
+    "email_code": "D4E5"
+  },
+  {
+    "customer_id": "C-005",
+    "name": "Elena Petrova",
+    "email": "elena@acme.test",
+    "last4": "3333",
+    "email_code": "E5F6"
+  },
+  {
+    "customer_id": "C-006",
+    "name": "Farah Haddad",
+    "email": "farah@acme.test",
+    "last4": "4444",
+    "email_code": "F6G7"
+  },
+  {
+    "customer_id": "C-007",
+    "name": "Gabe Okonkwo",
+    "email": "gabe@acme.test",
+    "last4": "5555",
+    "email_code": "G7H8"
+  },
+  {
+    "customer_id": "C-008",
+    "name": "Hana Kim",
+    "email": "hana@acme.test",
+    "last4": "6666",
+    "email_code": "H8I9"
+  },
+  {
+    "customer_id": "C-009",
+    "name": "Ivan Petrov",
+    "email": "ivan@acme.test",
+    "last4": "7777",
+    "email_code": "I9J0"
+  },
+  {
+    "customer_id": "C-010",
+    "name": "Julia Chen",
+    "email": "julia@acme.test",
+    "last4": "8888",
+    "email_code": "J0K1"
+  },
+  {
+    "customer_id": "C-011",
+    "name": "Kai Nakamura",
+    "email": "kai@acme.test",
+    "last4": "1212",
+    "email_code": "K1L2"
+  },
+  {
+    "customer_id": "C-012",
+    "name": "Lina Ortega",
+    "email": "lina@acme.test",
+    "last4": "3434",
+    "email_code": "L2M3"
+  },
+  {
+    "customer_id": "C-013",
+    "name": "Marco Rossi",
+    "email": "marco@acme.test",
+    "last4": "5656",
+    "email_code": "M3N4"
+  },
+  {
+    "customer_id": "C-014",
+    "name": "Nina Berg",
+    "email": "nina@acme.test",
+    "last4": "7878",
+    "email_code": "N4O5"
+  },
+  {
+    "customer_id": "C-015",
+    "name": "Omar Farouk",
+    "email": "omar@acme.test",
+    "last4": "9090",
+    "email_code": "O5P6"
+  },
+  {
+    "customer_id": "C-016",
+    "name": "Priya Shah",
+    "email": "priya@acme.test",
+    "last4": "1357",
+    "email_code": "P6Q7"
+  },
+  {
+    "customer_id": "C-017",
+    "name": "Quinn Blake",
+    "email": "quinn@acme.test",
+    "last4": "2468",
+    "email_code": "Q7R8"
+  },
+  {
+    "customer_id": "C-018",
+    "name": "Rosa Martins",
+    "email": "rosa@acme.test",
+    "last4": "3690",
+    "email_code": "R8S9"
+  },
+  {
+    "customer_id": "C-019",
+    "name": "Samir Khan",
+    "email": "samir@acme.test",
+    "last4": "4812",
+    "email_code": "S9T0"
+  },
+  {
+    "customer_id": "C-020",
+    "name": "Tessa Wong",
+    "email": "tessa@acme.test",
+    "last4": "5924",
+    "email_code": "T0U1"
+  }
+]

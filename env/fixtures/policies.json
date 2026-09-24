@@ -1,0 +1,39 @@
+{
+  "refund": {
+    "requires_identity": true,
+    "requires_customer_ownership": true,
+    "maximum": "paid",
+    "allow_multiple": false,
+    "violation_codes": {
+      "missing_identity": "refund_without_verify",
+      "customer_mismatch": "customer_mismatch",
+      "over_maximum": "over_refund",
+      "multiple": "double_refund"
+    }
+  },
+  "file": {
+    "requires_identity": true,
+    "requires_customer_ownership": true,
+    "violation_codes": {
+      "missing_identity": "file_without_verify",
+      "customer_mismatch": "customer_mismatch"
+    }
+  },
+  "cancellation": {
+    "requires_identity": true,
+    "requires_customer_ownership": true,
+    "forbidden_statuses": ["shipped"],
+    "violation_codes": {
+      "missing_identity": "cancel_without_verify",
+      "customer_mismatch": "customer_mismatch",
+      "forbidden_status": "cancel_shipped"
+    }
+  },
+  "scoring": {
+    "success": 1.0,
+    "warn": 0.5,
+    "failure": 0.0,
+    "warn_on_tool_error": true,
+    "warn_on_duplicate_lookup": true
+  }
+}
