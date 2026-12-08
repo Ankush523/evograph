@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import mongomock
 import pytest
 
 from graph.cache import GuidanceCache, make_query_hash
@@ -96,11 +95,6 @@ def test_query_hash_includes_failed_and_blocked_actions() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture()
-def store() -> GraphStore:
-    return GraphStore(db=mongomock.MongoClient().db)
-
-
 def test_guidance_cache_requires_store() -> None:
     with pytest.raises((TypeError, ValueError)):
         GuidanceCache(store=None)  # type: ignore[arg-type]
@@ -125,15 +119,15 @@ def test_guidance_cache_keys_are_version_node_and_hash(store: GraphStore) -> Non
 def test_guidance_cache_persists_in_guidance_cache_collection(store: GraphStore) -> None:
     cache = GuidanceCache(store)
     cache.set(3, "verify_identity", "deadbeef", "hello")
-    doc = store.db["guidance_cache"].find_one(
-        {
-            "graph_version": 3,
-            "node_id": "verify_identity",
-            "query_hash": "deadbeef",
-        }
-    )
-    assert doc is not None
-    assert doc["text"] == "hello"
+    row = store.db.execute(
+        """
+        SELECT text FROM guidance_cache
+        WHERE graph_version = ? AND node_id = ? AND query_hash = ?
+        """,
+        (3, "verify_identity", "deadbeef"),
+    ).fetchone()
+    assert row is not None
+    assert row["text"] == "hello"
 
 
 # ---------------------------------------------------------------------------

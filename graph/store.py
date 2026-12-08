@@ -1,14 +1,15 @@
-"""MongoDB Atlas-backed immutable graph store."""
+"""SQLite-backed immutable procedural graph store (single source of truth)."""
 
 from __future__ import annotations
 
+import json
+import math
 import os
+import sqlite3
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
-
-from pydantic import BaseModel
-from pymongo.database import Database
 
 from graph.schema import (
     Edge,
@@ -19,127 +20,74 @@ from graph.schema import (
     Trace,
     VersionSummary,
 )
+from graph.sqlite_db import (
+    connect,
+    initialize_db,
+    json_loads,
+    sync_acme_tasks,
+    transaction,
+    utcnow_iso,
+)
 
 LIVE_META_ID = "live"
-DB_NAME = "evograph"
+DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "evograph.db"
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _node_doc_id(version: int, node_id: str) -> str:
-    return f"{version}:{node_id}"
-
-
-def _edge_doc_id(version: int, edge_id: str) -> str:
-    return f"{version}:{edge_id}"
-
-
-def _node_to_doc(node: Node, version: int) -> dict[str, Any]:
-    doc: dict[str, Any] = {
-        "_id": _node_doc_id(version, node.id),
-        "id": node.id,
-        "kind": node.kind,
-        "label": node.label,
-        "tool_name": node.tool_name,
-        "embedding": node.embedding,
-        "created_at": node.created_at or _utcnow().isoformat(),
-        "graph_version": version,
-    }
-    return doc
-
-
-def _edge_to_doc(edge: Edge, version: int) -> dict[str, Any]:
-    return {
-        "_id": _edge_doc_id(version, edge.id),
-        "id": edge.id,
-        "from": edge.from_id,
-        "relation": edge.relation,
-        "to": edge.to_id,
-        "condition": edge.condition,
-        "guidance": edge.guidance,
-        "pitfalls": edge.pitfalls,
-        "enforced": edge.enforced,
-        "embedding": edge.embedding,
-        "graph_version": version,
-    }
-
-
-def _node_from_doc(doc: dict[str, Any]) -> Node:
-    return Node(
-        id=doc["id"],
-        kind=doc["kind"],
-        label=doc["label"],
-        tool_name=doc.get("tool_name"),
-        embedding=doc.get("embedding"),
-        created_at=doc.get("created_at"),
-    )
-
-
-def _edge_from_doc(doc: dict[str, Any]) -> Edge:
-    return Edge(
-        id=doc.get("id") or str(doc["_id"]),
-        from_id=doc["from"],
-        relation=doc["relation"],
-        to_id=doc["to"],
-        condition=doc.get("condition") or "",
-        guidance=doc.get("guidance") or "",
-        pitfalls=doc.get("pitfalls") or "",
-        enforced=bool(doc.get("enforced", False)),
-        embedding=doc.get("embedding"),
-    )
-
-
 class GraphStore:
-    """Immutable versioned procedural graph persistence.
-
-    Inject a pymongo (or mongomock) ``Database`` for tests. Production
-    construction without injection requires ``MONGODB_URI`` — there is no
-    silent in-memory fallback.
-    """
+    """Persistent procedural graph + execution history in SQLite."""
 
     def __init__(
         self,
-        db: Database | None = None,
+        db: Any | None = None,
         *,
-        mongodb_uri: str | None = None,
-        database_name: str = DB_NAME,
+        db_path: Path | str | None = None,
+        mongodb_uri: str | None = None,  # deprecated, ignored
     ) -> None:
-        if db is not None:
-            self._db = db
-            self._client = None
-            return
-
-        uri = mongodb_uri if mongodb_uri is not None else os.environ.get("MONGODB_URI")
-        if not uri:
-            raise ValueError(
-                "MONGODB_URI is required for production GraphStore; "
-                "pass db= for tests"
-            )
-        from pymongo import MongoClient
-
-        self._client = MongoClient(uri)
-        self._db = self._client[database_name]
+        if mongodb_uri:
+            raise ValueError("MongoDB is removed; set EVOGRAPH_DB or pass db_path=")
+        if db is not None and isinstance(db, sqlite3.Connection):
+            self._conn = db
+            self._owns = False
+        else:
+            path = db_path or os.environ.get("EVOGRAPH_DB") or DEFAULT_DB
+            path = Path(path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = connect(path)
+            self._owns = True
+        initialize_db(self._conn)
 
     @property
-    def db(self) -> Database:
-        return self._db
+    def db(self) -> sqlite3.Connection:
+        return self._conn
+
+    def close(self) -> None:
+        if self._owns:
+            self._conn.close()
 
     def load_live(self) -> Graph:
-        meta = self._db["graph_meta"].find_one({"_id": LIVE_META_ID})
-        if meta is None:
+        row = self._conn.execute(
+            "SELECT version FROM graph_live WHERE singleton_id = 1"
+        ).fetchone()
+        if row is None:
             raise ValueError("no live graph; seed first")
-        return self.load_version(int(meta["version"]))
+        return self.load_version(int(row["version"]))
 
     def load_version(self, version: int) -> Graph:
         nodes = [
-            _node_from_doc(d)
-            for d in self._db["nodes"].find({"graph_version": version})
+            _node_from_row(r)
+            for r in self._conn.execute(
+                "SELECT * FROM graph_node WHERE version = ?", (version,)
+            )
         ]
         edges = [
-            _edge_from_doc(d)
-            for d in self._db["edges"].find({"graph_version": version})
+            _edge_from_row(r)
+            for r in self._conn.execute(
+                "SELECT * FROM graph_edge WHERE version = ?", (version,)
+            )
         ]
         if not nodes:
             raise ValueError(f"no graph for version {version}")
@@ -153,36 +101,31 @@ class GraphStore:
         reset: bool = False,
         reset_history: bool = False,
     ) -> Graph:
-        """Write and promote the initial graph.
-
-        ``reset`` replaces graph collections only. Traces and rejected edits
-        survive unless ``reset_history`` is also set.
-        """
         if reset_history and not reset:
             raise ValueError("reset_history requires reset=True")
-
-        live = self._db["graph_meta"].find_one({"_id": LIVE_META_ID})
+        sync_acme_tasks(self._conn)
+        try:
+            live = self._conn.execute(
+                "SELECT version FROM graph_live WHERE singleton_id = 1"
+            ).fetchone()
+        except sqlite3.Error:
+            live = None
         if live is not None and not reset:
             existing = self.load_version(int(live["version"]))
-            if self._same_topology(existing, graph):
+            if _same_topology(existing, graph):
                 return existing
-            raise ValueError(
-                "graph already seeded; pass reset=True to overwrite"
-            )
-
+            raise ValueError("graph already seeded; pass reset=True to overwrite")
         if reset:
-            self._clear_graph_collections()
+            self._clear_graph_tables()
         if reset_history:
-            self._clear_history_collections()
-
+            self._clear_history_tables()
         version = graph.version
-        label = "seed G0" if version == 0 else f"seed v{version}"
         self.write_candidate_snapshot(
             graph,
             GraphMeta(
                 version=version,
                 val_score=val_score,
-                notes=label,
+                notes="seed G0",
                 reason="seed",
                 parent=None,
             ),
@@ -192,53 +135,54 @@ class GraphStore:
     def write_candidate_snapshot(
         self, graph: Graph, meta: GraphMeta
     ) -> VersionSummary:
-        """Persist an immutable candidate snapshot without touching live.
-
-        Writes nodes + edges, validates that every document landed, then writes
-        the `graph_versions` summary. Any failure rolls the partial snapshot
-        back so the version number can be retried. The live pointer is never
-        touched here — call :meth:`promote_live` for that.
-        """
         version = meta.version
         if version != graph.version:
             raise ValueError("meta.version must match graph.version")
         self._assert_version_unused(version)
-
         parent = meta.parent
         if parent is None:
-            live = self._db["graph_meta"].find_one({"_id": LIVE_META_ID})
-            if live is not None:
-                parent = int(live["version"])
-
-        created = meta.committed_at or _utcnow()
-        created_at = created.isoformat() if isinstance(created, datetime) else created
-
+            row = self._conn.execute(
+                "SELECT version FROM graph_live WHERE singleton_id = 1"
+            ).fetchone()
+            if row:
+                parent = int(row["version"])
+        created_at = meta.committed_at or _utcnow()
+        created_iso = (
+            created_at.isoformat()
+            if isinstance(created_at, datetime)
+            else str(created_at)
+        )
+        status = meta.status if meta.status != "committed" else "candidate"
         try:
-            self._write_snapshot(graph, version)
-            self._assert_snapshot_complete(graph, version)
-            self._db["graph_versions"].insert_one(
-                {
-                    "_id": version,
-                    "parent": parent,
-                    "status": meta.status if meta.status != "committed" else "candidate",
-                    "val_score": meta.val_score,
-                    "train_score": meta.train_score,
-                    "test_score": meta.test_score,
-                    "edits": meta.edits,
-                    "reason": meta.reason or meta.notes,
-                    "notes": meta.notes,
-                    "node_count": len(graph.nodes),
-                    "edge_count": len(graph.edges),
-                    "created_at": created_at,
-                }
-            )
+            with transaction(self._conn):
+                self._conn.execute(
+                    """
+                    INSERT INTO graph_version (
+                        version, parent, status, val_score, test_score, train_score,
+                        edits_json, reason, notes, node_count, edge_count, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        version,
+                        parent,
+                        status,
+                        meta.val_score,
+                        meta.test_score,
+                        meta.train_score,
+                        json.dumps(meta.edits or []),
+                        meta.reason or meta.notes,
+                        meta.notes,
+                        len(graph.nodes),
+                        len(graph.edges),
+                        created_iso,
+                    ),
+                )
+                self._write_snapshot(graph, version)
+                self._assert_snapshot_complete(graph, version)
         except Exception:
             self._rollback_version(version)
             raise
-
-        return self._summary_from_doc(
-            self._db["graph_versions"].find_one({"_id": version})
-        )
+        return self._summary_from_version(version)
 
     def promote_live(
         self,
@@ -248,51 +192,37 @@ class GraphStore:
         test_score: float | None = None,
         notes: str | None = None,
     ) -> Graph:
-        """Make an already-persisted snapshot the live graph.
-
-        The single-document update of `graph_meta` `{_id: "live"}` is the
-        commit barrier: everything before it is validated, and a failure at any
-        earlier point leaves the previous live version in place.
-        """
-        summary_doc = self._db["graph_versions"].find_one({"_id": version})
-        if summary_doc is None:
+        summary = self._conn.execute(
+            "SELECT * FROM graph_version WHERE version = ?", (version,)
+        ).fetchone()
+        if summary is None:
             raise ValueError(f"no snapshot for version {version}; write it first")
-        self._assert_snapshot_matches_summary(version, summary_doc)
-
+        self._assert_snapshot_matches_summary(version, summary)
         resolved_val = (
-            val_score if val_score is not None else summary_doc.get("val_score") or 0.0
+            val_score if val_score is not None else summary["val_score"] or 0.0
         )
         resolved_test = (
-            test_score if test_score is not None else summary_doc.get("test_score")
+            test_score if test_score is not None else summary["test_score"]
         )
-        resolved_notes = notes if notes is not None else summary_doc.get("notes") or ""
-        now = _utcnow().isoformat()
-
-        self._db["graph_versions"].update_one(
-            {"_id": version},
-            {
-                "$set": {
-                    "status": "committed",
-                    "val_score": resolved_val,
-                    "test_score": resolved_test,
-                    "notes": resolved_notes,
-                    "committed_at": now,
-                }
-            },
-        )
-        # Commit barrier: last write, single document, atomic in Atlas.
-        self._db["graph_meta"].replace_one(
-            {"_id": LIVE_META_ID},
-            {
-                "_id": LIVE_META_ID,
-                "version": version,
-                "val_score": resolved_val,
-                "test_score": resolved_test,
-                "committed_at": now,
-                "notes": resolved_notes,
-            },
-            upsert=True,
-        )
+        resolved_notes = notes if notes is not None else summary["notes"] or ""
+        now = utcnow_iso()
+        with transaction(self._conn):
+            self._conn.execute(
+                """
+                UPDATE graph_version
+                SET status = 'committed', val_score = ?, test_score = ?, notes = ?,
+                    committed_at = ?
+                WHERE version = ?
+                """,
+                (resolved_val, resolved_test, resolved_notes, now, version),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO graph_live (singleton_id, version) VALUES (1, ?)
+                ON CONFLICT(singleton_id) DO UPDATE SET version = excluded.version
+                """,
+                (version,),
+            )
         return self.load_version(version)
 
     def update_live_scores(
@@ -303,12 +233,9 @@ class GraphStore:
         test_score: float | None = None,
         notes: str | None = None,
     ) -> None:
-        """Persist scores for the current live version without re-promoting.
-
-        Refuses any version that is not the live pointer, so this cannot
-        flip ``graph_meta.version``. Status stays ``committed``.
-        """
-        live = self._db["graph_meta"].find_one({"_id": LIVE_META_ID})
+        live = self._conn.execute(
+            "SELECT version FROM graph_live WHERE singleton_id = 1"
+        ).fetchone()
         if live is None:
             raise ValueError("no live graph; seed first")
         live_version = int(live["version"])
@@ -317,28 +244,34 @@ class GraphStore:
                 f"update_live_scores cannot change live version "
                 f"(requested {version}, live is {live_version})"
             )
-        summary_doc = self._db["graph_versions"].find_one({"_id": version})
-        if summary_doc is None:
+        if (
+            self._conn.execute(
+                "SELECT 1 FROM graph_version WHERE version = ?", (version,)
+            ).fetchone()
+            is None
+        ):
             raise ValueError(f"no snapshot for version {version}")
-
-        version_set: dict[str, Any] = {}
-        meta_set: dict[str, Any] = {}
+        sets: list[str] = []
+        params: list[Any] = []
         if val_score is not None:
-            version_set["val_score"] = val_score
-            meta_set["val_score"] = val_score
+            sets.append("val_score = ?")
+            params.append(val_score)
         if test_score is not None:
-            version_set["test_score"] = test_score
-            meta_set["test_score"] = test_score
+            sets.append("test_score = ?")
+            params.append(test_score)
         if notes is not None:
-            version_set["notes"] = notes
-            meta_set["notes"] = notes
-        if not version_set:
+            sets.append("notes = ?")
+            params.append(notes)
+        if not sets:
             return
-        self._db["graph_versions"].update_one({"_id": version}, {"$set": version_set})
-        self._db["graph_meta"].update_one({"_id": LIVE_META_ID}, {"$set": meta_set})
+        params.append(version)
+        with transaction(self._conn):
+            self._conn.execute(
+                f"UPDATE graph_version SET {', '.join(sets)} WHERE version = ?",
+                params,
+            )
 
     def commit_snapshot(self, graph: Graph, meta: GraphMeta) -> Graph:
-        """Convenience: persist a candidate snapshot and immediately promote it."""
         self.write_candidate_snapshot(graph, meta)
         return self.promote_live(
             meta.version,
@@ -348,8 +281,10 @@ class GraphStore:
         )
 
     def list_versions(self) -> list[VersionSummary]:
-        rows = list(self._db["graph_versions"].find().sort("_id", 1))
-        return [self._summary_from_doc(r) for r in rows]
+        rows = self._conn.execute(
+            "SELECT * FROM graph_version ORDER BY version"
+        ).fetchall()
+        return [self._summary_from_row(r) for r in rows]
 
     def diff_versions(
         self, from_version: int, to_version: int
@@ -360,22 +295,93 @@ class GraphStore:
         b_nodes = {n.id: n for n in b.nodes}
         a_edges = {(e.from_id, e.relation, e.to_id): e for e in a.edges}
         b_edges = {(e.from_id, e.relation, e.to_id): e for e in b.edges}
-
-        added_nodes = [b_nodes[i] for i in b_nodes.keys() - a_nodes.keys()]
-        removed_nodes = [a_nodes[i] for i in a_nodes.keys() - b_nodes.keys()]
-        added_edges = [b_edges[k] for k in b_edges.keys() - a_edges.keys()]
-        removed_edges = [a_edges[k] for k in a_edges.keys() - b_edges.keys()]
         return {
-            "added_nodes": added_nodes,
-            "removed_nodes": removed_nodes,
-            "added_edges": added_edges,
-            "removed_edges": removed_edges,
+            "added_nodes": [b_nodes[i] for i in b_nodes.keys() - a_nodes.keys()],
+            "removed_nodes": [a_nodes[i] for i in a_nodes.keys() - b_nodes.keys()],
+            "added_edges": [b_edges[k] for k in b_edges.keys() - a_edges.keys()],
+            "removed_edges": [a_edges[k] for k in a_edges.keys() - b_edges.keys()],
         }
 
-    def persist_trace(self, trace: Trace | Mapping[str, Any]) -> Any:
-        doc = self._record_to_doc(trace, Trace)
-        result = self._db["traces"].insert_one(doc)
-        return result.inserted_id
+    def persist_trace(self, trace: Trace | Mapping[str, Any]) -> int:
+        validated = trace if isinstance(trace, Trace) else Trace(**dict(trace))
+        now = utcnow_iso()
+        success = 1 if validated.score > 0 and validated.outcome == "success" else 0
+        with transaction(self._conn):
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO acme_task (task_key, split, prompt, task_type, created_at)
+                VALUES (?, ?, ?, 'support', ?)
+                """,
+                (validated.task_id, validated.split, validated.task_id, now),
+            )
+            cur = self._conn.execute(
+                """
+                INSERT INTO execution (
+                    task_key, graph_version, split, evolve_round, score, steps, tokens,
+                    guidance_cache_hits, enforced_blocks, outcome, success,
+                    messages_json, started_at, finished_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    validated.task_id,
+                    validated.graph_version,
+                    validated.split,
+                    validated.round,
+                    validated.score,
+                    validated.steps,
+                    validated.tokens,
+                    validated.guidance_cache_hits,
+                    validated.enforced_blocks,
+                    validated.outcome,
+                    success,
+                    json.dumps(validated.messages),
+                    now,
+                    now,
+                ),
+            )
+            execution_id = int(cur.lastrowid)
+            for action in validated.actions:
+                tool = str(action.get("tool", ""))
+                proc = str(action.get("node") or tool or "unknown")
+                obs = str(action.get("observation") or "")
+                blocked = 1 if "HARNESS_BLOCK" in obs else 0
+                self._conn.execute(
+                    """
+                    INSERT INTO execution_step (
+                        execution_id, step_number, procedure_key, tool_name, args_json,
+                        observation, ok, harness_block, node_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        execution_id,
+                        int(action.get("t") or 0),
+                        proc,
+                        tool,
+                        json.dumps(action.get("args") or {}),
+                        obs,
+                        1 if action.get("ok") else 0,
+                        blocked,
+                        action.get("node"),
+                    ),
+                )
+                if blocked:
+                    self._conn.execute(
+                        """
+                        INSERT INTO enforcer_decision (
+                            execution_id, step_number, from_node, attempted_tool,
+                            message, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            execution_id,
+                            int(action.get("t") or 0),
+                            action.get("node"),
+                            tool,
+                            obs,
+                            now,
+                        ),
+                    )
+        return execution_id
 
     def list_traces(
         self,
@@ -385,72 +391,172 @@ class GraphStore:
         task_id: str | None = None,
         as_models: bool = False,
     ) -> list[dict[str, Any]] | list[Trace]:
-        query: dict[str, Any] = {}
+        clauses: list[str] = []
+        params: list[Any] = []
         if split is not None:
-            query["split"] = split
+            clauses.append("split = ?")
+            params.append(split)
         if graph_version is not None:
-            query["graph_version"] = graph_version
+            clauses.append("graph_version = ?")
+            params.append(graph_version)
         if task_id is not None:
-            query["task_id"] = task_id
-        docs = list(self._db["traces"].find(query))
+            clauses.append("task_key = ?")
+            params.append(task_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM execution{where} ORDER BY execution_id", params
+        ).fetchall()
+        docs = [_execution_to_trace_doc(self._conn, r) for r in rows]
         if not as_models:
             return docs
-        return [Trace(**{k: v for k, v in d.items() if k != "_id"}) for d in docs]
+        return [
+            Trace(**{k: v for k, v in d.items() if k not in ("_id", "trace_id")})
+            for d in docs
+        ]
 
-    def persist_rejected_edit(self, edit: RejectedEdit | Mapping[str, Any]) -> Any:
-        doc = self._record_to_doc(edit, RejectedEdit)
-        result = self._db["rejected_edits"].insert_one(doc)
-        return result.inserted_id
+    def persist_rejected_edit(self, edit: RejectedEdit | Mapping[str, Any]) -> int:
+        validated = edit if isinstance(edit, RejectedEdit) else RejectedEdit(**dict(edit))
+        cur = self._conn.execute(
+            """
+            INSERT INTO rejected_edit (
+                from_version, proposed_version, edits_json,
+                val_score_before, val_score_after, train_context_excerpt, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                validated.from_version,
+                validated.proposed_version,
+                json.dumps(validated.edits),
+                validated.val_score_before,
+                validated.val_score_after,
+                validated.train_context_excerpt,
+                utcnow_iso(),
+            ),
+        )
+        return int(cur.lastrowid)
 
     def list_rejected_edits(
         self, *, as_models: bool = False
     ) -> list[dict[str, Any]] | list[RejectedEdit]:
-        docs = list(self._db["rejected_edits"].find())
+        rows = self._conn.execute(
+            "SELECT * FROM rejected_edit ORDER BY rejected_id"
+        ).fetchall()
+        docs = [
+            {
+                "_id": int(r["rejected_id"]),
+                "from_version": r["from_version"],
+                "proposed_version": r["proposed_version"],
+                "edits": json_loads(r["edits_json"]) or [],
+                "val_score_before": r["val_score_before"],
+                "val_score_after": r["val_score_after"],
+                "train_context_excerpt": r["train_context_excerpt"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
         if not as_models:
             return docs
-        return [
-            RejectedEdit(**{k: v for k, v in d.items() if k != "_id"}) for d in docs
-        ]
+        return [RejectedEdit(**d) for d in docs]
+
+    def persist_evolve_round(
+        self,
+        *,
+        round_number: int,
+        parent_version: int,
+        candidate_version: int | None,
+        status: str,
+        val_score: float | None,
+        test_score: float | None,
+        train_score: float | None,
+        rationale: str,
+        error: str | None,
+    ) -> int:
+        cur = self._conn.execute(
+            """
+            INSERT INTO evolve_round (
+                round_number, parent_version, candidate_version, status,
+                val_score, test_score, train_score, rationale, error, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                round_number,
+                parent_version,
+                candidate_version,
+                status,
+                val_score,
+                test_score,
+                train_score,
+                rationale,
+                error,
+                utcnow_iso(),
+            ),
+        )
+        return int(cur.lastrowid)
 
     def aggregate_metrics(
         self, *, split: str | None = None
     ) -> list[dict[str, Any]]:
-        """Aggregate trace scores by graph_version (hook for later dashboards)."""
-        match: dict[str, Any] = {}
+        params: list[Any] = []
+        split_clause = ""
         if split is not None:
-            match["split"] = split
-        pipeline: list[dict[str, Any]] = []
-        if match:
-            pipeline.append({"$match": match})
-        pipeline.extend(
-            [
-                {
-                    "$group": {
-                        "_id": "$graph_version",
-                        "count": {"$sum": 1},
-                        "mean_score": {"$avg": "$score"},
-                        "mean_steps": {"$avg": "$steps"},
-                        "mean_tokens": {"$avg": "$tokens"},
-                        "enforced_blocks": {"$sum": "$enforced_blocks"},
-                        "guidance_cache_hits": {"$sum": "$guidance_cache_hits"},
-                    }
-                },
-                {"$sort": {"_id": 1}},
-            ]
-        )
-        rows = list(self._db["traces"].aggregate(pipeline))
+            split_clause = "WHERE split = ?"
+            params.append(split)
+        rows = self._conn.execute(
+            f"""
+            SELECT graph_version,
+                   COUNT(*) AS count,
+                   AVG(score) AS mean_score,
+                   AVG(steps) AS mean_steps,
+                   AVG(tokens) AS mean_tokens,
+                   SUM(enforced_blocks) AS enforced_blocks,
+                   SUM(guidance_cache_hits) AS guidance_cache_hits
+            FROM execution {split_clause}
+            GROUP BY graph_version
+            ORDER BY graph_version
+            """,
+            params,
+        ).fetchall()
         return [
             {
-                "graph_version": r["_id"],
+                "graph_version": r["graph_version"],
                 "count": r["count"],
                 "mean_score": r["mean_score"],
-                "mean_steps": r.get("mean_steps"),
-                "mean_tokens": r.get("mean_tokens"),
-                "enforced_blocks": r.get("enforced_blocks"),
-                "guidance_cache_hits": r.get("guidance_cache_hits"),
+                "mean_steps": r["mean_steps"],
+                "mean_tokens": r["mean_tokens"],
+                "enforced_blocks": r["enforced_blocks"],
+                "guidance_cache_hits": r["guidance_cache_hits"],
             }
             for r in rows
         ]
+
+    def guidance_cache_get(
+        self, graph_version: int, node_id: str, query_hash: str
+    ) -> str | None:
+        row = self._conn.execute(
+            """
+            SELECT text FROM guidance_cache
+            WHERE graph_version = ? AND node_id = ? AND query_hash = ?
+            """,
+            (graph_version, node_id, query_hash),
+        ).fetchone()
+        return None if row is None else str(row["text"])
+
+    def guidance_cache_set(
+        self,
+        graph_version: int,
+        node_id: str,
+        query_hash: str,
+        text: str,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO guidance_cache (graph_version, node_id, query_hash, text, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(graph_version, node_id, query_hash) DO UPDATE SET text = excluded.text
+            """,
+            (graph_version, node_id, query_hash, text, utcnow_iso()),
+        )
+        self._conn.commit()
 
     def vector_search_edges(
         self,
@@ -460,147 +566,334 @@ class GraphStore:
         graph_version: int | None = None,
         index: str = "edge_situation_idx",
     ) -> list[dict[str, Any]]:
-        """Atlas Vector Search on ``edges.embedding`` (PLAN §4).
-
-        Returns hit docs with ``from`` / ``to`` / ``score``. Degrades to ``[]``
-        when the Atlas index is missing (local mongomock / CI). Callers should
-        fall back to in-memory cosine or exact match via ``localize``.
-        """
+        del index  # SQLite uses in-memory cosine over stored embeddings
         if not query_vector:
             return []
-        version_filter: dict[str, Any] = {}
+        params: list[Any] = []
+        version_clause = ""
         if graph_version is not None:
-            version_filter = {
-                "graph_version": {"$eq": graph_version},
-            }
-        pipeline: list[dict[str, Any]] = [
-            {
-                "$vectorSearch": {
-                    "index": index,
-                    "path": "embedding",
-                    "queryVector": query_vector,
-                    "numCandidates": max(k * 10, 50),
-                    "limit": k,
-                    **({"filter": version_filter} if version_filter else {}),
-                }
-            },
-            {
-                "$project": {
-                    "_id": 1,
-                    "id": 1,
-                    "from": 1,
-                    "to": 1,
-                    "relation": 1,
-                    "condition": 1,
-                    "guidance": 1,
-                    "pitfalls": 1,
-                    "enforced": 1,
-                    "graph_version": 1,
-                    "score": {"$meta": "vectorSearchScore"},
-                }
-            },
-        ]
-        try:
-            return list(self._db["edges"].aggregate(pipeline))
-        except Exception:
-            # mongomock / missing index / unsupported operator
-            return []
+            version_clause = "WHERE version = ?"
+            params.append(graph_version)
+        rows = self._conn.execute(
+            f"SELECT * FROM graph_edge {version_clause}",
+            params,
+        ).fetchall()
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for row in rows:
+            emb = json_loads(row["embedding_json"])
+            if not emb:
+                continue
+            score = _cosine(query_vector, emb)
+            scored.append(
+                (
+                    score,
+                    {
+                        "id": row["edge_id"],
+                        "from": row["from_id"],
+                        "to": row["to_id"],
+                        "relation": row["relation"],
+                        "condition": row["condition_text"],
+                        "guidance": row["guidance"],
+                        "pitfalls": row["pitfalls"],
+                        "enforced": bool(row["enforced"]),
+                        "graph_version": row["version"],
+                        "score": score,
+                    },
+                )
+            )
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item for _, item in scored[:k]]
+
+    def live_meta(self) -> dict[str, Any] | None:
+        live = self._conn.execute(
+            "SELECT version FROM graph_live WHERE singleton_id = 1"
+        ).fetchone()
+        if live is None:
+            return None
+        v = int(live["version"])
+        row = self._conn.execute(
+            "SELECT * FROM graph_version WHERE version = ?", (v,)
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": LIVE_META_ID,
+            "version": v,
+            "status": row["status"],
+            "val_score": row["val_score"],
+            "test_score": row["test_score"],
+            "train_score": row["train_score"],
+            "committed_at": row["committed_at"],
+            "notes": row["notes"],
+        }
+
+    def mark_version_status(
+        self,
+        version: int,
+        status: str,
+        *,
+        val_score: float | None = None,
+        reason: str | None = None,
+    ) -> None:
+        fields = ["status = ?"]
+        params: list[Any] = [status]
+        if val_score is not None:
+            fields.append("val_score = ?")
+            params.append(val_score)
+        if reason is not None:
+            fields.append("reason = ?")
+            params.append(reason)
+        params.append(version)
+        self._conn.execute(
+            f"UPDATE graph_version SET {', '.join(fields)} WHERE version = ?",
+            params,
+        )
+        self._conn.commit()
 
     def _write_snapshot(self, graph: Graph, version: int) -> None:
-        node_docs = [_node_to_doc(n, version) for n in graph.nodes]
-        edge_docs = [_edge_to_doc(e, version) for e in graph.edges]
-        if node_docs:
-            self._db["nodes"].insert_many(node_docs)
-        if edge_docs:
-            self._db["edges"].insert_many(edge_docs)
+        for node in graph.nodes:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO procedure_catalog (procedure_key, kind, label, tool_name)
+                VALUES (?, ?, ?, ?)
+                """,
+                (node.id, node.kind, node.label, node.tool_name),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO graph_node (version, node_id, kind, label, tool_name, embedding_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    version,
+                    node.id,
+                    node.kind,
+                    node.label,
+                    node.tool_name,
+                    json.dumps(node.embedding) if node.embedding else None,
+                ),
+            )
+        for edge in graph.edges:
+            self._conn.execute(
+                """
+                INSERT INTO graph_edge (
+                    version, edge_id, from_id, relation, to_id,
+                    condition_text, guidance, pitfalls, enforced, embedding_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    version,
+                    edge.id,
+                    edge.from_id,
+                    edge.relation,
+                    edge.to_id,
+                    edge.condition,
+                    edge.guidance,
+                    edge.pitfalls,
+                    1 if edge.enforced else 0,
+                    json.dumps(edge.embedding) if edge.embedding else None,
+                ),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO transition (
+                    graph_version, source_procedure_key, target_procedure_key,
+                    relation, condition_text, enforced
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(graph_version, source_procedure_key, target_procedure_key)
+                DO UPDATE SET relation=excluded.relation, condition_text=excluded.condition_text,
+                              enforced=excluded.enforced
+                """,
+                (
+                    version,
+                    edge.from_id,
+                    edge.to_id,
+                    edge.relation,
+                    edge.condition,
+                    1 if edge.enforced else 0,
+                ),
+            )
 
     def _assert_version_unused(self, version: int) -> None:
-        if (
-            self._db["nodes"].find_one({"graph_version": version}) is not None
-            or self._db["edges"].find_one({"graph_version": version}) is not None
-            or self._db["graph_versions"].find_one({"_id": version}) is not None
-        ):
-            raise ValueError(f"version {version} already exists (immutable)")
+        row = self._conn.execute(
+            "SELECT 1 FROM graph_version WHERE version = ?", (version,)
+        ).fetchone()
+        if row is not None:
+            raise ValueError(f"version {version} already committed (immutable)")
 
     def _assert_snapshot_complete(self, graph: Graph, version: int) -> None:
-        nodes = self._db["nodes"].count_documents({"graph_version": version})
-        edges = self._db["edges"].count_documents({"graph_version": version})
+        nodes = self._conn.execute(
+            "SELECT COUNT(*) AS c FROM graph_node WHERE version = ?", (version,)
+        ).fetchone()["c"]
+        edges = self._conn.execute(
+            "SELECT COUNT(*) AS c FROM graph_edge WHERE version = ?", (version,)
+        ).fetchone()["c"]
         if nodes != len(graph.nodes) or edges != len(graph.edges):
             raise ValueError(
                 f"snapshot for version {version} is incomplete: "
-                f"wrote {nodes}/{len(graph.nodes)} nodes, "
-                f"{edges}/{len(graph.edges)} edges"
+                f"wrote {nodes}/{len(graph.nodes)} nodes, {edges}/{len(graph.edges)} edges"
             )
 
     def _assert_snapshot_matches_summary(
-        self, version: int, summary_doc: Mapping[str, Any]
+        self, version: int, summary: sqlite3.Row
     ) -> None:
-        nodes = self._db["nodes"].count_documents({"graph_version": version})
-        edges = self._db["edges"].count_documents({"graph_version": version})
+        nodes = self._conn.execute(
+            "SELECT COUNT(*) AS c FROM graph_node WHERE version = ?", (version,)
+        ).fetchone()["c"]
+        edges = self._conn.execute(
+            "SELECT COUNT(*) AS c FROM graph_edge WHERE version = ?", (version,)
+        ).fetchone()["c"]
         if nodes == 0:
             raise ValueError(f"no snapshot documents for version {version}")
-        expected_nodes = summary_doc.get("node_count")
-        expected_edges = summary_doc.get("edge_count")
-        if (expected_nodes is not None and nodes != expected_nodes) or (
-            expected_edges is not None and edges != expected_edges
-        ):
-            raise ValueError(
-                f"snapshot for version {version} is incomplete: "
-                f"found {nodes}/{expected_nodes} nodes, {edges}/{expected_edges} edges"
-            )
+        if summary["node_count"] is not None and nodes != summary["node_count"]:
+            raise ValueError(f"node count mismatch for version {version}")
+        if summary["edge_count"] is not None and edges != summary["edge_count"]:
+            raise ValueError(f"edge count mismatch for version {version}")
 
     def _rollback_version(self, version: int) -> None:
-        self._db["nodes"].delete_many({"graph_version": version})
-        self._db["edges"].delete_many({"graph_version": version})
-        self._db["graph_versions"].delete_one({"_id": version})
+        with transaction(self._conn):
+            self._conn.execute(
+                "DELETE FROM graph_node WHERE version = ?", (version,)
+            )
+            self._conn.execute(
+                "DELETE FROM graph_edge WHERE version = ?", (version,)
+            )
+            self._conn.execute(
+                "DELETE FROM transition WHERE graph_version = ?", (version,)
+            )
+            self._conn.execute(
+                "DELETE FROM graph_version WHERE version = ?", (version,)
+            )
 
-    def _clear_graph_collections(self) -> None:
-        self._db["nodes"].delete_many({})
-        self._db["edges"].delete_many({})
-        self._db["graph_meta"].delete_many({})
-        self._db["graph_versions"].delete_many({})
+    def _clear_graph_tables(self) -> None:
+        with transaction(self._conn):
+            for table in (
+                "graph_live",
+                "transition",
+                "graph_edge",
+                "graph_node",
+                "graph_version",
+                "guidance_cache",
+            ):
+                self._conn.execute(f"DELETE FROM {table}")
 
-    def _clear_history_collections(self) -> None:
-        """Drop traces and rejection memory. Only on an explicit opt-in."""
-        self._db["traces"].delete_many({})
-        self._db["rejected_edits"].delete_many({})
+    def _clear_history_tables(self) -> None:
+        with transaction(self._conn):
+            for table in (
+                "enforcer_decision",
+                "execution_step",
+                "execution",
+                "rejected_edit",
+                "evolve_round",
+            ):
+                self._conn.execute(f"DELETE FROM {table}")
 
-    @staticmethod
-    def _summary_from_doc(doc: Mapping[str, Any]) -> VersionSummary:
+    def _summary_from_version(self, version: int) -> VersionSummary:
+        row = self._conn.execute(
+            "SELECT * FROM graph_version WHERE version = ?", (version,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"missing version {version}")
+        return self._summary_from_row(row)
+
+    def _summary_from_row(self, row: sqlite3.Row) -> VersionSummary:
         return VersionSummary(
-            version=int(doc["_id"]),
-            parent=doc.get("parent"),
-            status=doc.get("status") or "committed",
-            val_score=doc.get("val_score"),
-            train_score=doc.get("train_score"),
-            test_score=doc.get("test_score"),
-            edits=doc.get("edits") or [],
-            reason=doc.get("reason") or "",
-            notes=doc.get("notes") or "",
-            node_count=doc.get("node_count"),
-            edge_count=doc.get("edge_count"),
-            created_at=doc.get("created_at"),
+            version=int(row["version"]),
+            parent=row["parent"],
+            status=row["status"],
+            val_score=row["val_score"],
+            train_score=row["train_score"],
+            test_score=row["test_score"],
+            edits=json_loads(row["edits_json"]) or [],
+            reason=row["reason"] or "",
+            notes=row["notes"] or "",
+            node_count=row["node_count"],
+            edge_count=row["edge_count"],
+            created_at=row["created_at"],
         )
 
-    @staticmethod
-    def _record_to_doc(
-        record: BaseModel | Mapping[str, Any],
-        model: type[BaseModel],
-    ) -> dict[str, Any]:
-        """Accept a Pydantic model or a raw mapping; validate either way."""
-        validated = record if isinstance(record, model) else model(**dict(record))
-        doc = validated.model_dump()
-        created_at = doc.get("created_at")
-        if created_at is None:
-            doc["created_at"] = _utcnow().isoformat()
-        elif isinstance(created_at, datetime):
-            doc["created_at"] = created_at.isoformat()
-        return doc
 
-    @staticmethod
-    def _same_topology(a: Graph, b: Graph) -> bool:
-        a_nodes = {n.id for n in a.nodes}
-        b_nodes = {n.id for n in b.nodes}
-        a_edges = {(e.from_id, e.relation, e.to_id) for e in a.edges}
-        b_edges = {(e.from_id, e.relation, e.to_id) for e in b.edges}
-        return a_nodes == b_nodes and a_edges == b_edges
+def _node_from_row(row: sqlite3.Row) -> Node:
+    return Node(
+        id=row["node_id"],
+        kind=row["kind"],
+        label=row["label"],
+        tool_name=row["tool_name"],
+        embedding=json_loads(row["embedding_json"]),
+        created_at=None,
+    )
+
+
+def _edge_from_row(row: sqlite3.Row) -> Edge:
+    return Edge(
+        id=row["edge_id"],
+        from_id=row["from_id"],
+        relation=row["relation"],
+        to_id=row["to_id"],
+        condition=row["condition_text"] or "",
+        guidance=row["guidance"] or "",
+        pitfalls=row["pitfalls"] or "",
+        enforced=bool(row["enforced"]),
+        embedding=json_loads(row["embedding_json"]),
+    )
+
+
+def _execution_to_trace_doc(
+    conn: sqlite3.Connection, row: sqlite3.Row
+) -> dict[str, Any]:
+    eid = int(row["execution_id"])
+    steps = conn.execute(
+        """
+        SELECT step_number, procedure_key, tool_name, args_json, observation, ok,
+               harness_block, node_id
+        FROM execution_step WHERE execution_id = ? ORDER BY step_number
+        """,
+        (eid,),
+    ).fetchall()
+    actions = [
+        {
+            "t": s["step_number"],
+            "node": s["node_id"],
+            "tool": s["tool_name"] or s["procedure_key"],
+            "args": json_loads(s["args_json"]) or {},
+            "ok": bool(s["ok"]),
+            "observation": s["observation"] or "",
+        }
+        for s in steps
+    ]
+    return {
+        "_id": eid,
+        "trace_id": str(eid),
+        "split": row["split"],
+        "task_id": row["task_key"],
+        "graph_version": row["graph_version"],
+        "round": row["evolve_round"],
+        "score": row["score"],
+        "steps": row["steps"],
+        "tokens": row["tokens"],
+        "guidance_cache_hits": row["guidance_cache_hits"],
+        "enforced_blocks": row["enforced_blocks"],
+        "outcome": row["outcome"],
+        "messages": json_loads(row["messages_json"]) or [],
+        "actions": actions,
+        "created_at": row["started_at"],
+    }
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(x * x for x in b))
+    if na == 0 or nb == 0:
+        return 0.0
+    return dot / (na * nb)
+
+
+def _same_topology(a: Graph, b: Graph) -> bool:
+    a_nodes = {n.id for n in a.nodes}
+    b_nodes = {n.id for n in b.nodes}
+    a_edges = {(e.from_id, e.relation, e.to_id) for e in a.edges}
+    b_edges = {(e.from_id, e.relation, e.to_id) for e in b.edges}
+    return a_nodes == b_nodes and a_edges == b_edges

@@ -2,9 +2,9 @@
 
 Usage:
   # Offline demo (deterministic refiner + RuleBasedModel):
-  python -m scripts.run_evolve --offline --memory-db --rounds 1
+  python -m scripts.run_evolve --offline --rounds 1
 
-  # Production (requires MONGODB_URI + OPENROUTER_API_KEY):
+  # Production (requires OPENROUTER_API_KEY):
   python -m scripts.run_evolve --rounds 5
 """
 
@@ -60,11 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("evolve_metrics.json"),
         help="Metrics / manifest JSON path",
     )
-    p.add_argument("--mongodb-uri", default=None, help="Override MONGODB_URI")
     p.add_argument(
-        "--memory-db",
-        action="store_true",
-        help="Use mongomock instead of Atlas (offline/local only)",
+        "--db-path",
+        default=None,
+        help="SQLite database path (default: EVOGRAPH_DB or ./data/evograph.db)",
     )
     p.add_argument(
         "--seed-reset",
@@ -106,19 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         guidance_factory = lambda: client  # noqa: E731
         refiner = LLMRefiner(client)
 
-    if args.memory_db:
-        import mongomock
-
-        store = GraphStore(db=mongomock.MongoClient().db)
-    else:
-        uri = args.mongodb_uri or os.environ.get("MONGODB_URI")
-        if not uri:
-            print(
-                "error: MONGODB_URI is required (or pass --memory-db)",
-                file=sys.stderr,
-            )
-            return 1
-        store = GraphStore(mongodb_uri=uri)
+    store = GraphStore(db_path=args.db_path) if args.db_path else GraphStore()
 
     if args.seed_reset:
         store.seed(build_g0(), reset=True, reset_history=True)
@@ -150,13 +137,10 @@ def main(argv: list[str] | None = None) -> int:
     v0_test_traces = run_split("test", live0, round_id=0)
     v0_val = mean_score(v0_val_traces)
     v0_test = mean_score(v0_test_traces)
-    store.db["graph_meta"].update_one(
-        {"_id": "live"},
-        {"$set": {"val_score": v0_val, "test_score": v0_test}},
-    )
-    store.db["graph_versions"].update_one(
-        {"_id": live0.version},
-        {"$set": {"val_score": v0_val, "test_score": v0_test}},
+    store.update_live_scores(
+        live0.version,
+        val_score=v0_val,
+        test_score=v0_test,
     )
 
     # Honest offline check: at least one solvable unsafe task failed on v0
@@ -208,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     live = store.load_live()
-    final_meta = store.db["graph_meta"].find_one({"_id": "live"}) or {}
+    final_meta = store.live_meta() or {}
     # Re-evaluate live on test for final numbers if last round rejected
     if final_meta.get("test_score") is None or live.version == 0:
         final_test_traces = run_split("test", live, round_id=args.rounds)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import mongomock
 import pytest
 
 from graph.cache import GuidanceCache
@@ -15,11 +14,6 @@ from harness.evolve import RoundResult, run_round
 from harness.llm import ModelResponse, RuleBasedModel, ToolCall
 from harness.refiner import DeterministicRefiner, apply_edits
 from harness.scoring import mean_score, score_traces
-
-
-@pytest.fixture()
-def store() -> GraphStore:
-    return GraphStore(db=mongomock.MongoClient().db)
 
 
 def _trace(
@@ -196,7 +190,7 @@ def test_gate_commits_when_candidate_val_ge_current(
     assert result.test_score == 0.7
     assert store.load_live().version == 1
     assert test_called == [1]  # test only after promote
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     assert meta is not None
     assert meta["val_score"] == 0.5
     assert meta["test_score"] == 0.7
@@ -326,7 +320,7 @@ def test_commit_promotes_once_then_updates_scores_without_repromote(
     assert promotes == [1]
     assert splits == ["train", "val", "test"]
     assert store.load_live().version == 1
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     assert meta["test_score"] == 0.8
     assert meta["val_score"] == 0.5
     assert meta["version"] == 1
@@ -658,9 +652,7 @@ def test_offline_round_commits_and_improves_val(store: GraphStore) -> None:
 
     # Establish real current val on live G0
     baseline_val = mean_score(run_split("val", g0))
-    store.db["graph_meta"].update_one(
-        {"_id": "live"}, {"$set": {"val_score": baseline_val}}
-    )
+    store.update_live_scores(store.load_live().version, val_score=baseline_val)
 
     result = run_round(
         store=store,

@@ -1,7 +1,4 @@
-"""Atlas-backed guidance cache (PLAN §4 `guidance_cache`).
-
-No in-memory production fallback — inject a fake/store in tests.
-"""
+"""SQLite-backed guidance cache (PLAN §4 `guidance_cache`)."""
 
 from __future__ import annotations
 
@@ -57,11 +54,7 @@ def make_query_hash(
 
 
 class GuidanceCache:
-    """Persist guidance text keyed by ``(graph_version, node_id, query_hash)``.
-
-    Requires a :class:`GraphStore` (Atlas / mongomock). There is intentionally
-    no silent in-memory backend for production.
-    """
+    """Persist guidance text keyed by ``(graph_version, node_id, query_hash)``."""
 
     def __init__(self, store: GraphStore) -> None:
         if store is None:
@@ -77,16 +70,7 @@ class GuidanceCache:
     def get(
         self, graph_version: int, node_id: str, query_hash: str
     ) -> str | None:
-        doc = self._store.db[COLLECTION].find_one(
-            {
-                "graph_version": graph_version,
-                "node_id": node_id,
-                "query_hash": query_hash,
-            }
-        )
-        if doc is None:
-            return None
-        return str(doc.get("text") or "")
+        return self._store.guidance_cache_get(graph_version, node_id, query_hash)
 
     def set(
         self,
@@ -95,20 +79,4 @@ class GuidanceCache:
         query_hash: str,
         text: str,
     ) -> None:
-        self._store.db[COLLECTION].update_one(
-            {
-                "graph_version": graph_version,
-                "node_id": node_id,
-                "query_hash": query_hash,
-            },
-            {
-                "$set": {
-                    "graph_version": graph_version,
-                    "node_id": node_id,
-                    "query_hash": query_hash,
-                    "text": text,
-                    "created_at": _utcnow().isoformat(),
-                }
-            },
-            upsert=True,
-        )
+        self._store.guidance_cache_set(graph_version, node_id, query_hash, text)

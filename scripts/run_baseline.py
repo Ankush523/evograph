@@ -5,7 +5,7 @@ Usage:
   python -m scripts.run_baseline --offline
 
   # Production OpenRouter (requires OPENROUTER_API_KEY):
-  MONGODB_URI=... OPENROUTER_API_KEY=... python -m scripts.run_baseline
+  OPENROUTER_API_KEY=... python -m scripts.run_baseline
 """
 
 from __future__ import annotations
@@ -85,14 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Where to write metrics JSON",
     )
     p.add_argument(
-        "--mongodb-uri",
+        "--db-path",
         default=None,
-        help="Override MONGODB_URI (required unless --memory-db for offline)",
-    )
-    p.add_argument(
-        "--memory-db",
-        action="store_true",
-        help="Use mongomock instead of Atlas (offline/local only)",
+        help="SQLite database path (default: EVOGRAPH_DB or ./data/evograph.db)",
     )
     return p
 
@@ -118,19 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         solver_model = OpenRouterClient()
         guidance_model = OpenRouterClient()
 
-    if args.memory_db:
-        import mongomock
-
-        store = GraphStore(db=mongomock.MongoClient().db)
-    else:
-        uri = args.mongodb_uri or os.environ.get("MONGODB_URI")
-        if not uri:
-            print(
-                "error: MONGODB_URI is required (or pass --memory-db)",
-                file=sys.stderr,
-            )
-            return 1
-        store = GraphStore(mongodb_uri=uri)
+    store = GraphStore(db_path=args.db_path) if args.db_path else GraphStore()
 
     graph = build_g0()
     store.seed(graph, reset=True, reset_history=True)

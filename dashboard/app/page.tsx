@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GraphView } from "@/components/GraphView";
+import { AnalyticsPanel } from "@/components/AnalyticsPanel";
 import { MetricsPanel } from "@/components/MetricsPanel";
 import { TracePanel } from "@/components/TracePanel";
 import {
@@ -31,6 +32,7 @@ export default function HomePage() {
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [analyticsTick, setAnalyticsTick] = useState(0);
 
   const refresh = useCallback(async (version?: number | null) => {
     const v = version ?? selectedVersion ?? undefined;
@@ -91,6 +93,7 @@ export default function HomePage() {
       const tr = await fetchTraces(DEMO_TASK);
       setTrace(tr.traces[tr.traces.length - 1] ?? null);
       await refresh(null);
+      setAnalyticsTick((t) => t + 1);
     } catch (e) {
       pushLog(String(e));
     } finally {
@@ -109,6 +112,7 @@ export default function HomePage() {
         if (enforced) setSelectedEdge(enforced);
       }
       await refresh(null);
+      setAnalyticsTick((t) => t + 1);
     } catch (e) {
       pushLog(String(e));
     } finally {
@@ -165,6 +169,7 @@ export default function HomePage() {
             onSelectVersion={setSelectedVersion}
           />
           <TracePanel trace={trace} selectedEdge={selectedEdge} />
+          <AnalyticsPanel refreshToken={analyticsTick} />
           <div className="panel">
             <h3 style={{ marginTop: 0 }}>Live log</h3>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#94a3b8" }}>

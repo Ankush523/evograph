@@ -86,3 +86,20 @@ export function liveWsUrl(): string {
   const base = API.replace(/^http/, "ws");
   return `${base}/ws/live`;
 }
+
+export async function listAnalytics(): Promise<string[]> {
+  const r = await fetch(`${API}/analytics`, { cache: "no-store" });
+  if (!r.ok) throw new Error(await r.text());
+  const body = await r.json();
+  return body.queries as string[];
+}
+
+export async function fetchAnalytics(
+  name: string,
+): Promise<{ name: string; rows: Record<string, unknown>[] }> {
+  const r = await fetch(`${API}/analytics/${encodeURIComponent(name)}`, {
+    cache: "no-store",
+  });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}

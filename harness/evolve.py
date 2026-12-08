@@ -53,26 +53,29 @@ def split_success_fail(
 
 
 def _live_val_score(store: GraphStore) -> float:
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     if meta is None:
         return 0.0
     return float(meta.get("val_score") or 0.0)
 
 
-def _mark_version_status(
+def _persist_round(
     store: GraphStore,
-    version: int,
-    status: str,
-    *,
-    val_score: float | None = None,
-    reason: str | None = None,
+    round_id: int,
+    parent: int,
+    result: RoundResult,
 ) -> None:
-    update: dict[str, Any] = {"status": status}
-    if val_score is not None:
-        update["val_score"] = val_score
-    if reason is not None:
-        update["reason"] = reason
-    store.db["graph_versions"].update_one({"_id": version}, {"$set": update})
+    store.persist_evolve_round(
+        round_number=round_id,
+        parent_version=parent,
+        candidate_version=result.version,
+        status=result.status,
+        val_score=result.val_score,
+        test_score=result.test_score,
+        train_score=result.train_score,
+        rationale=result.rationale,
+        error=result.error,
+    )
 
 
 def run_round(
@@ -103,7 +106,6 @@ def run_round(
     if refiner is None:
         if model is None:
             raise ValueError("refiner or model is required")
-        # Heuristic: demo fallback model → deterministic refiner; else LLM
         if getattr(model, "is_demo_fallback", False):
             refiner = DeterministicRefiner()
         else:
@@ -111,7 +113,7 @@ def run_round(
 
     parse: ParseResult = refiner.propose(live, success, fail, rejected)
     if parse.status != "ok" or parse.proposal is None:
-        return RoundResult(
+        result = RoundResult(
             status="invalid",
             version=None,
             val_score=None,
@@ -119,13 +121,14 @@ def run_round(
             train_score=train_score,
             error=parse.error or "refiner parse invalid",
         )
+        _persist_round(store, round_id, parent, result)
+        return result
 
     edits = list(parse.proposal.edits)
     rationale = parse.proposal.rationale
 
-    # Empty edit set: nothing to commit
     if not edits:
-        return RoundResult(
+        result = RoundResult(
             status="invalid",
             version=None,
             parent=parent,
@@ -134,14 +137,16 @@ def run_round(
             rationale=rationale,
             error="empty edit set",
         )
+        _persist_round(store, round_id, parent, result)
+        return result
 
     candidate_version = parent + 1
     try:
         candidate = apply_edits(
             live, edits, version=candidate_version, validate_structure=False
         )
-    except Exception as exc:  # noqa: BLE001 — round must not crash
-        return RoundResult(
+    except Exception as exc:  # noqa: BLE001
+        result = RoundResult(
             status="invalid",
             parent=parent,
             train_score=train_score,
@@ -149,10 +154,12 @@ def run_round(
             rationale=rationale,
             error=str(exc),
         )
+        _persist_round(store, round_id, parent, result)
+        return result
 
     ok, reason = structurally_valid(candidate, base=live)
     if not ok:
-        return RoundResult(
+        result = RoundResult(
             status="invalid",
             parent=parent,
             train_score=train_score,
@@ -160,8 +167,9 @@ def run_round(
             rationale=rationale,
             error=reason,
         )
+        _persist_round(store, round_id, parent, result)
+        return result
 
-    # Persist non-live candidate snapshot
     store.write_candidate_snapshot(
         candidate,
         GraphMeta(
@@ -212,7 +220,7 @@ def run_round(
             test_score=s_test,
             notes=notes,
         )
-        return RoundResult(
+        result = RoundResult(
             status="committed",
             version=candidate_version,
             val_score=s_val,
@@ -222,8 +230,9 @@ def run_round(
             edits=edits,
             rationale=rationale,
         )
+        _persist_round(store, round_id, parent, result)
+        return result
 
-    # Reject: keep old live; persist negative memory
     store.persist_rejected_edit(
         RejectedEdit(
             from_version=parent,
@@ -234,14 +243,13 @@ def run_round(
             train_context_excerpt=rationale[:500],
         )
     )
-    _mark_version_status(
-        store,
+    store.mark_version_status(
         candidate_version,
         "rejected",
         val_score=s_val,
         reason=rationale,
     )
-    return RoundResult(
+    result = RoundResult(
         status="rejected",
         version=candidate_version,
         val_score=s_val,
@@ -250,3 +258,5 @@ def run_round(
         edits=edits,
         rationale=rationale,
     )
+    _persist_round(store, round_id, parent, result)
+    return result

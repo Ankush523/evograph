@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.deps import AppState, build_state
 from api.events import EventManager
+from api.routes_analytics import router as analytics_router
 from api.routes_evolve import router as evolve_router
 from api.routes_graph import router as graph_router
 from api.routes_run import router as run_router
@@ -50,6 +51,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.include_router(run_router)
     app.include_router(graph_router)
     app.include_router(evolve_router)
+    app.include_router(analytics_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

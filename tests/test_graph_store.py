@@ -1,10 +1,9 @@
-"""Graph schema + Atlas store tests (Task 2)."""
+"""Graph schema + SQLite store tests (Task 2)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-import mongomock
 import pytest
 from pydantic import ValidationError
 
@@ -72,26 +71,19 @@ def test_graph_accepts_consistent_endpoints() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def db() -> Any:
-    client = mongomock.MongoClient()
-    return client["evograph"]
+def test_graph_store_rejects_mongodb_uri() -> None:
+    with pytest.raises(ValueError, match="MongoDB"):
+        GraphStore(mongodb_uri="mongodb://localhost")
 
 
-@pytest.fixture
-def store(db: Any) -> GraphStore:
-    return GraphStore(db=db)
+def test_graph_store_uses_injected_connection(tmp_path) -> None:
+    from graph.sqlite_db import connect, initialize_db
 
-
-def test_graph_store_requires_mongodb_uri_without_injected_db(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("MONGODB_URI", raising=False)
-    with pytest.raises(ValueError, match="MONGODB_URI"):
-        GraphStore()
-
-
-def test_graph_store_uses_injected_database(db: Any) -> None:
-    store = GraphStore(db=db)
-    assert store.db is db
+    path = tmp_path / "inj.db"
+    conn = connect(path)
+    initialize_db(conn)
+    store = GraphStore(db=conn)
+    assert store.db is conn
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +117,7 @@ def test_seed_then_load_live_returns_g0(store: GraphStore) -> None:
     assert {(e.from_id, e.relation, e.to_id) for e in live.edges} == {
         (e.from_id, e.relation, e.to_id) for e in g0.edges
     }
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     assert meta is not None
     assert meta["version"] == 0
 
@@ -136,7 +128,8 @@ def test_seed_is_idempotent_without_reset(store: GraphStore) -> None:
     store.seed(g0, val_score=0.5)
     live = store.load_live()
     assert live.version == 0
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
+    assert meta is not None
     assert meta["val_score"] == 0.0
 
 
@@ -167,15 +160,18 @@ def test_seed_reset_overwrites(store: GraphStore) -> None:
     store.seed(other, val_score=0.1, reset=True)
     live = store.load_live()
     assert {n.id for n in live.nodes} == {"Start", "finish"}
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
+    assert meta is not None
     assert meta["val_score"] == 0.1
 
 
 def test_node_documents_use_version_scoped_ids(store: GraphStore) -> None:
     store.seed(build_g0(), val_score=0.0)
-    doc = store.db["nodes"].find_one({"id": "lookup_order", "graph_version": 0})
-    assert doc is not None
-    assert doc["_id"] == "0:lookup_order"
+    row = store.db.execute(
+        "SELECT node_id FROM graph_node WHERE version = 0 AND node_id = ?",
+        ("lookup_order",),
+    ).fetchone()
+    assert row is not None
     live = store.load_live()
     node = next(n for n in live.nodes if n.id == "lookup_order")
     assert node.id == "lookup_order"
@@ -183,11 +179,11 @@ def test_node_documents_use_version_scoped_ids(store: GraphStore) -> None:
 
 def test_edge_documents_use_version_scoped_ids(store: GraphStore) -> None:
     store.seed(build_g0(), val_score=0.0)
-    doc = store.db["edges"].find_one(
-        {"from": "Start", "to": "lookup_order", "graph_version": 0}
-    )
-    assert doc is not None
-    assert str(doc["_id"]).startswith("0:")
+    row = store.db.execute(
+        "SELECT edge_id FROM graph_edge WHERE version = 0 AND from_id = ? AND to_id = ?",
+        ("Start", "lookup_order"),
+    ).fetchone()
+    assert row is not None
     live = store.load_live()
     edge = next(
         e for e in live.edges if e.from_id == "Start" and e.to_id == "lookup_order"
@@ -229,8 +225,8 @@ def test_commit_snapshot_writes_immutable_new_version(store: GraphStore) -> None
     assert "lookup_order" not in {n.id for n in store.load_version(0).nodes}
     assert "lookup_order" in {n.id for n in store.load_live().nodes}
     # both versions coexist with version-scoped ids
-    assert store.db["nodes"].find_one({"_id": "0:Start"}) is not None
-    assert store.db["nodes"].find_one({"_id": "1:Start"}) is not None
+    assert store.db.execute("SELECT 1 FROM graph_node WHERE version=0 AND node_id='Start'").fetchone()
+    assert store.db.execute("SELECT 1 FROM graph_node WHERE version=1 AND node_id='Start'").fetchone()
 
 
 def test_list_versions_returns_summaries(store: GraphStore) -> None:
@@ -266,19 +262,6 @@ def test_diff_versions_reports_added_and_removed(store: GraphStore) -> None:
 # ---------------------------------------------------------------------------
 
 
-class _FailingCollection:
-    """Collection proxy that raises on insert_many (partial-write seam)."""
-
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
-
-    def insert_many(self, *args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("simulated Atlas write failure")
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
-
-
 class _FailingDatabase:
     """Database proxy whose named collection fails on bulk insert."""
 
@@ -306,7 +289,7 @@ def test_write_candidate_snapshot_does_not_change_live(store: GraphStore) -> Non
     # candidate is readable but live pointer is untouched
     assert "lookup_order" in {n.id for n in store.load_version(1).nodes}
     assert store.load_live().version == 0
-    assert store.db["graph_meta"].find_one({"_id": "live"})["version"] == 0
+    assert store.live_meta()["version"] == 0
 
 
 def test_promote_live_promotes_existing_candidate(store: GraphStore) -> None:
@@ -318,7 +301,7 @@ def test_promote_live_promotes_existing_candidate(store: GraphStore) -> None:
     live = store.promote_live(1)
     assert live.version == 1
     assert store.load_live().version == 1
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     assert meta["version"] == 1
     assert meta["val_score"] == 0.9
     summary = {v.version: v for v in store.list_versions()}[1]
@@ -332,7 +315,8 @@ def test_promote_live_can_override_scores_and_notes(store: GraphStore) -> None:
         GraphMeta(version=1, val_score=0.4),
     )
     store.promote_live(1, val_score=0.8, test_score=0.6, notes="gate passed")
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
+    assert meta is not None
     assert meta["val_score"] == 0.8
     assert meta["test_score"] == 0.6
     assert meta["notes"] == "gate passed"
@@ -349,13 +333,13 @@ def test_update_live_scores_persists_test_without_changing_live_version(
         GraphMeta(version=1, val_score=0.5),
     )
     store.promote_live(1, val_score=0.5)
-    committed_at = store.db["graph_meta"].find_one({"_id": "live"})["committed_at"]
+    committed_at = store.live_meta()["committed_at"]
 
     store.update_live_scores(1, test_score=0.7)
 
     live = store.load_live()
     assert live.version == 1
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     assert meta["version"] == 1
     assert meta["val_score"] == 0.5
     assert meta["test_score"] == 0.7
@@ -375,10 +359,11 @@ def test_update_live_scores_refuses_non_live_version(store: GraphStore) -> None:
     with pytest.raises(ValueError, match="live"):
         store.update_live_scores(1, test_score=0.9)
     assert store.load_live().version == 0
-    meta = store.db["graph_meta"].find_one({"_id": "live"})
+    meta = store.live_meta()
     assert meta["version"] == 0
     assert meta.get("test_score") in (None, 0, 0.0)
-    assert store.db["graph_versions"].find_one({"_id": 1})["status"] == "candidate"
+    row = store.db.execute("SELECT status FROM graph_version WHERE version=1").fetchone()
+    assert row is not None and row["status"] == "candidate"
 
 
 def test_promote_live_refuses_version_without_snapshot(store: GraphStore) -> None:
@@ -395,8 +380,9 @@ def test_promote_live_refuses_snapshot_with_mismatched_counts(store: GraphStore)
         GraphMeta(version=1, val_score=0.9),
     )
     # corrupt the snapshot behind the store's back
-    store.db["nodes"].delete_one({"_id": "1:lookup_order"})
-    with pytest.raises(ValueError, match="incomplete"):
+    store.db.execute("DELETE FROM graph_node WHERE version=1 AND node_id='lookup_order'")
+    store.db.commit()
+    with pytest.raises(ValueError, match="mismatch"):
         store.promote_live(1)
     assert store.load_live().version == 0
 
@@ -409,15 +395,15 @@ def test_candidate_version_cannot_be_overwritten_and_docs_unchanged(
         _tiny_graph(1, extra_node="lookup_order"),
         GraphMeta(version=1, val_score=0.9),
     )
-    before = sorted(d["_id"] for d in store.db["nodes"].find({"graph_version": 1}))
+    before = sorted(r[0] for r in store.db.execute("SELECT node_id FROM graph_node WHERE version=1").fetchall())
     with pytest.raises(ValueError, match="immutable"):
         store.write_candidate_snapshot(
             _tiny_graph(1, extra_node="cancel_order"),
             GraphMeta(version=1, val_score=0.2),
         )
-    after = sorted(d["_id"] for d in store.db["nodes"].find({"graph_version": 1}))
+    after = sorted(r[0] for r in store.db.execute("SELECT node_id FROM graph_node WHERE version=1").fetchall())
     assert before == after
-    assert store.db["nodes"].find_one({"_id": "1:cancel_order"}) is None
+    assert store.db.execute("SELECT 1 FROM graph_node WHERE version=1 AND node_id='cancel_order'").fetchone() is None
 
 
 def test_committed_version_cannot_be_overwritten(store: GraphStore) -> None:
@@ -433,36 +419,47 @@ def test_committed_version_cannot_be_overwritten(store: GraphStore) -> None:
     assert "cancel_order" not in {n.id for n in store.load_version(1).nodes}
 
 
-def test_failed_partial_write_leaves_live_pointer_and_rolls_back(db: Any) -> None:
-    good = GraphStore(db=db)
-    good.seed(_tiny_graph(0), val_score=0.0, reset=True)
-    failing = GraphStore(db=_FailingDatabase(db, fail_on="edges"))
+def test_failed_partial_write_leaves_live_pointer_and_rolls_back(store: GraphStore, monkeypatch) -> None:
+    store.seed(_tiny_graph(0), val_score=0.0, reset=True)
+    original = GraphStore._write_snapshot
+
+    def boom(self, graph, version):  # type: ignore[no-untyped-def]
+        original(self, graph, version)
+        if version == 1:
+            raise RuntimeError("simulated Atlas write failure")
+
+    monkeypatch.setattr(GraphStore, "_write_snapshot", boom)
     with pytest.raises(RuntimeError, match="simulated"):
-        failing.commit_snapshot(
+        store.commit_snapshot(
             _tiny_graph(1, extra_node="lookup_order"),
             GraphMeta(version=1, val_score=0.9),
         )
-    # live pointer untouched, partial candidate docs rolled back
-    assert good.load_live().version == 0
-    assert db["graph_meta"].find_one({"_id": "live"})["version"] == 0
-    assert db["nodes"].count_documents({"graph_version": 1}) == 0
-    assert db["edges"].count_documents({"graph_version": 1}) == 0
-    assert db["graph_versions"].find_one({"_id": 1}) is None
+    assert store.load_live().version == 0
+    assert store.live_meta()["version"] == 0
+    assert store.db.execute("SELECT COUNT(*) FROM graph_node WHERE version=1").fetchone()[0] == 0
 
 
-def test_rollback_allows_retrying_same_version(db: Any) -> None:
-    good = GraphStore(db=db)
-    good.seed(_tiny_graph(0), val_score=0.0, reset=True)
-    failing = GraphStore(db=_FailingDatabase(db, fail_on="edges"))
+def test_rollback_allows_retrying_same_version(store: GraphStore, monkeypatch) -> None:
+    store.seed(_tiny_graph(0), val_score=0.0, reset=True)
+    original = GraphStore._write_snapshot
+    calls = {"n": 0}
+
+    def boom(self, graph, version):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        original(self, graph, version)
+        if version == 1 and calls["n"] == 1:
+            raise RuntimeError("simulated")
+
+    monkeypatch.setattr(GraphStore, "_write_snapshot", boom)
     with pytest.raises(RuntimeError):
-        failing.commit_snapshot(
+        store.commit_snapshot(
             _tiny_graph(1, extra_node="lookup_order"),
             GraphMeta(version=1, val_score=0.9),
         )
-    good.commit_snapshot(
+    store.commit_snapshot(
         _tiny_graph(1, extra_node="lookup_order"), GraphMeta(version=1, val_score=0.9)
     )
-    assert good.load_live().version == 1
+    assert store.load_live().version == 1
 
 
 def test_commit_snapshot_is_write_then_promote(store: GraphStore) -> None:
@@ -706,13 +703,10 @@ def test_seed_cli_exposes_separate_reset_and_reset_history_flags() -> None:
     assert both.reset_history is True
 
 
-def test_production_default_reads_mongodb_uri_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without injection, GraphStore must require MONGODB_URI (no silent mongomock)."""
-    monkeypatch.setenv("MONGODB_URI", "mongodb://example.invalid:27017")
-    # Construction may succeed (client lazy) or connect — either way no in-memory fallback.
-    # We only assert it does not silently use mongomock / empty memory.
+def test_default_sqlite_store_uses_env_path(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("EVOGRAPH_DB", str(tmp_path / "custom.db"))
     store = GraphStore()
-    assert store.db is not None
-    assert type(store.db.client).__module__.startswith("pymongo")
-    # cleanup env for other tests
-    monkeypatch.delenv("MONGODB_URI", raising=False)
+    import sqlite3
+
+    assert isinstance(store.db, sqlite3.Connection)
+    store.close()

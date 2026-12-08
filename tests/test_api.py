@@ -1,4 +1,4 @@
-"""API integration tests (Task 6) — offline + mongomock only."""
+"""API integration tests (Task 6) — offline + SQLite."""
 
 from __future__ import annotations
 
@@ -14,9 +14,14 @@ from graph.seed import build_g0
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(tmp_path) -> TestClient:
     events = EventManager()
-    state = build_state(offline=True, memory_db=True, events=events)
+    state = build_state(
+        offline=True,
+        memory_db=True,
+        db_path=tmp_path / "api.db",
+        events=events,
+    )
     state.store.seed(build_g0(), reset=True, reset_history=True)
     app = create_app(state=state)
     return TestClient(app)
@@ -104,8 +109,16 @@ def test_ws_receives_run_events(client: TestClient) -> None:
         assert "score" in seen
 
 
-def test_production_build_state_requires_mongo(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("MONGODB_URI", raising=False)
+def test_production_build_state_requires_openrouter(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    with pytest.raises(ValueError, match="MONGODB_URI"):
-        build_state(offline=False, memory_db=False)
+    monkeypatch.setenv("EVOGRAPH_DB", str(tmp_path / "prod.db"))
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
+        build_state(offline=False, db_path=tmp_path / "prod.db")
+
+
+def test_analytics_evolution(client: TestClient) -> None:
+    r = client.get("/analytics/evolution")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["name"] == "evolution"
+    assert isinstance(body["rows"], list)

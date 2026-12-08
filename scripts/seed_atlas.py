@@ -1,18 +1,17 @@
-"""Seed MongoDB Atlas with the G0 procedural graph.
+"""Seed the SQLite database with the G0 procedural graph.
 
 Usage:
-  MONGODB_URI=... python -m scripts.seed_atlas
-  MONGODB_URI=... python -m scripts.seed_atlas --reset
-  MONGODB_URI=... python -m scripts.seed_atlas --reset --reset-history
+  python -m scripts.seed_atlas
+  EVOGRAPH_DB=./data/evograph.db python -m scripts.seed_atlas --reset
+  python -m scripts.seed_atlas --reset --reset-history
 
-``--reset`` rewrites the graph collections only. Traces and rejected edits are
-kept unless ``--reset-history`` is passed as well.
+``--reset`` rewrites graph tables only. Traces and rejected edits are kept
+unless ``--reset-history`` is passed as well.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 
 from graph.seed import build_g0
@@ -20,22 +19,26 @@ from graph.store import GraphStore
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Seed EvoGraph Atlas with G0")
+    parser = argparse.ArgumentParser(description="Seed EvoGraph SQLite with G0")
+    parser.add_argument(
+        "--db-path",
+        default=None,
+        help="SQLite file (default: EVOGRAPH_DB or ./data/evograph.db)",
+    )
     parser.add_argument(
         "--reset",
         action="store_true",
         help=(
             "Overwrite an existing live graph (refused by default). "
-            "Clears nodes/edges/graph_meta/graph_versions; traces and "
-            "rejected_edits are preserved."
+            "Clears graph tables; traces and rejected_edits are preserved."
         ),
     )
     parser.add_argument(
         "--reset-history",
         action="store_true",
         help=(
-            "Also delete traces and rejected_edits. Requires --reset. "
-            "Destroys evaluation history and rejection memory."
+            "Also delete traces, evolve rounds, and rejected_edits. "
+            "Requires --reset."
         ),
     )
     parser.add_argument(
@@ -51,11 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if not os.environ.get("MONGODB_URI"):
-        print("error: MONGODB_URI is required", file=sys.stderr)
-        return 1
-
-    store = GraphStore()
+    store = GraphStore(db_path=args.db_path) if args.db_path else GraphStore()
     g0 = build_g0()
     try:
         live = store.seed(

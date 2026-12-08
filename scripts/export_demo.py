@@ -3,7 +3,7 @@
 Runs the canonical offline demo path and prints a step-by-step script for judges.
 
 Usage:
-  python -m scripts.export_demo --memory-db
+  python -m scripts.export_demo
 """
 
 from __future__ import annotations
@@ -26,16 +26,11 @@ from scripts.run_evolve import _load_tasks
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="EvoGraph demo export + manifest")
-    p.add_argument("--memory-db", action="store_true", help="Use mongomock")
+    p.add_argument("--db-path", default=None, help="SQLite path")
     p.add_argument("--out", type=Path, default=Path("demo_manifest.json"))
     args = p.parse_args(argv)
 
-    if args.memory_db:
-        import mongomock
-
-        store = GraphStore(db=mongomock.MongoClient().db)
-    else:
-        store = GraphStore()
+    store = GraphStore(db_path=args.db_path) if args.db_path else GraphStore()
 
     store.seed(build_g0(), reset=True, reset_history=True)
     cache = GuidanceCache(store)
@@ -109,21 +104,23 @@ def main(argv: list[str] | None = None) -> int:
             f"2. Run {demo_task} on v0 — show fail trace (score={fail_trace.score})",
             "3. POST /evolve/round — graph grows; red enforced edge appears",
             f"4. Re-run {demo_task} — pass (score={pass_trace.score})",
-            "5. Click enforced edge — show condition/pitfalls/enforced in Atlas",
-            "6. Metrics — val/test curves up on held-out split",
+            "5. Click enforced edge — show condition/pitfalls/enforced flag",
+            "6. Metrics / analytics — val/test curves and blocked transitions",
         ],
         "v0": {"test_mean": v0_test, "demo_fail_score": fail_trace.score},
         "round1": round1.__dict__,
         "v1": {"test_mean": v1_test, "demo_pass_score": pass_trace.score},
         "delta_test": v1_test - v0_test,
         "enforced_edges": enforced,
-        "atlas_collections": [
-            "nodes",
-            "edges",
-            "graph_meta",
-            "graph_versions",
-            "traces",
-            "rejected_edits",
+        "sqlite_tables": [
+            "graph_node",
+            "graph_edge",
+            "graph_version",
+            "execution",
+            "execution_step",
+            "enforcer_decision",
+            "evolve_round",
+            "rejected_edit",
             "guidance_cache",
         ],
     }

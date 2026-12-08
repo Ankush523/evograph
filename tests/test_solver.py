@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import mongomock
 import pytest
 
 from env.world import World
@@ -191,11 +190,6 @@ def test_rule_based_model_is_explicit_demo_fallback() -> None:
 # ---------------------------------------------------------------------------
 # run_episode
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture()
-def store() -> GraphStore:
-    return GraphStore(db=mongomock.MongoClient().db)
 
 
 def _enforced_g0() -> Graph:

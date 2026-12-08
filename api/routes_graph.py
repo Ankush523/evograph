@@ -65,8 +65,5 @@ def get_graph_diff(
 def get_metrics(request: Request, split: str | None = None) -> MetricsResponse:
     state = request.app.state.evograph
     by_version = state.store.aggregate_metrics(split=split)
-    live_doc = state.store.db["graph_meta"].find_one({"_id": "live"})
-    live = dict(live_doc) if live_doc else None
-    if live and "_id" in live:
-        live["id"] = str(live.pop("_id"))
+    live = state.store.live_meta()
     return MetricsResponse(by_version=by_version, live=live)

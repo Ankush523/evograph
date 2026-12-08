@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import mongomock
 import pytest
 
 from graph.embed import StubEmbedder, cosine_similarity, prepare_graph_embeddings
@@ -236,10 +235,8 @@ def test_localize_accepts_plain_action_dicts_in_traj() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_localize_uses_store_vector_search_when_available() -> None:
-    client = mongomock.MongoClient()
-    db = client["evograph"]
-    store = GraphStore(db=db)
+def test_localize_uses_store_vector_search_when_available(tmp_path) -> None:
+    store = GraphStore(db_path=tmp_path / "loc.db")
     g0 = build_g0()
     # plant an edge doc with embedding that store.vector_search_edges can return
     store.seed(g0, val_score=0.0)
@@ -279,13 +276,11 @@ def test_localize_uses_store_vector_search_when_available() -> None:
     assert "get_file" in {n.id for n in result.subgraph.nodes}
 
 
-def test_graph_store_vector_search_edges_returns_empty_without_atlas_index(
-    monkeypatch: pytest.MonkeyPatch,
+def test_graph_store_vector_search_edges_returns_empty_without_embeddings(
+    tmp_path,
 ) -> None:
-    client = mongomock.MongoClient()
-    store = GraphStore(db=client["evograph"])
+    store = GraphStore(db_path=tmp_path / "vec.db")
     store.seed(build_g0(), val_score=0.0)
-    # mongomock has no $vectorSearch — must degrade gracefully
     hits = store.vector_search_edges([0.1, 0.2, 0.3], k=4, graph_version=0)
     assert hits == []
 

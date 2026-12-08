@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -96,25 +97,21 @@ def build_state(
     *,
     offline: bool = False,
     memory_db: bool = False,
-    mongodb_uri: str | None = None,
+    mongodb_uri: str | None = None,  # deprecated
+    db_path: str | Path | None = None,
     events: Any | None = None,
 ) -> AppState:
     from api.events import EventManager
 
-    if memory_db:
-        import mongomock
+    if mongodb_uri:
+        raise ValueError("MongoDB removed; set EVOGRAPH_DB or pass db_path=")
 
-        store = GraphStore(db=mongomock.MongoClient().db)
-    else:
-        uri = mongodb_uri or os.environ.get("MONGODB_URI")
-        if not uri:
-            raise ValueError(
-                "MONGODB_URI is required in production mode; "
-                "set offline=true and memory_db=true for local demo"
-            )
-        store = GraphStore(mongodb_uri=uri)
+    resolved_path: Path | str | None = db_path or os.environ.get("EVOGRAPH_DB")
+    if memory_db and resolved_path is None:
+        resolved_path = Path(tempfile.mkdtemp(prefix="evograph-")) / "evograph.db"
 
-    # Ensure G0 exists
+    store = GraphStore(db_path=resolved_path)
+
     try:
         store.load_live()
     except Exception:
