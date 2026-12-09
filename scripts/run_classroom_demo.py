@@ -28,6 +28,7 @@ from typing import Any
 
 from env.world import World
 from graph.cache import GuidanceCache
+from graph.schema import Graph
 from graph.seed import build_g0
 from graph.sqlite_db import resolve_tasks_fixture, sync_acme_tasks
 from graph.store import GraphStore
@@ -56,14 +57,21 @@ def _load_tasks(split: str | None = None) -> list[dict[str, Any]]:
     return [t for t in tasks if t.get("split") == split]
 
 
-def _run_episode(store: GraphStore, cache: GuidanceCache, task: dict[str, Any], *, round_id: int):
+def _run_episode(
+    store: GraphStore,
+    cache: GuidanceCache,
+    task: dict[str, Any],
+    *,
+    round_id: int,
+    graph: Graph | None = None,
+):
     model = RuleBasedModel()
     model.bind_task(task)
     guidance = RuleBasedModel()
     guidance.bind_task(task)
     return run_episode(
         task["id"],
-        store.load_live(),
+        graph if graph is not None else store.load_live(),
         world=World(),
         model=model,
         guidance_model=guidance,
@@ -200,10 +208,12 @@ def main(argv: list[str] | None = None) -> int:
         [t for t in before if t["task_id"].startswith("classroom-show-refund")]
     )
 
-    def run_split(split: str, graph, **kwargs: Any):
+    def run_split(split: str, graph: Graph, **kwargs: Any):
         traces = []
         for t in _load_tasks(split):
-            tr = _run_episode(store, cache, t, round_id=kwargs.get("round_id", 1))
+            tr = _run_episode(
+                store, cache, t, round_id=kwargs.get("round_id", 1), graph=graph
+            )
             traces.append(tr)
         return traces
 
@@ -216,9 +226,6 @@ def main(argv: list[str] | None = None) -> int:
         round_id=1,
     )
 
-    if getattr(store.db, "in_transaction", False):
-        store.db.commit()
-
     after_round1 = _run_task_ids(store, cache, list(SHOWCASE_TASKS), round_id=2)
     file_after_round1 = next(t for t in after_round1 if t["task_id"] == FILE_SHOWCASE)
 
@@ -230,9 +237,6 @@ def main(argv: list[str] | None = None) -> int:
         cache=cache,
         round_id=2,
     )
-
-    if getattr(store.db, "in_transaction", False):
-        store.db.commit()
 
     after = _run_task_ids(store, cache, list(SHOWCASE_TASKS), round_id=3)
     after_mean = mean_score(

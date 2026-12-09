@@ -498,6 +498,7 @@ class GraphStore:
                 utcnow_iso(),
             ),
         )
+        commit_if_idle(self._conn)
         return int(cur.lastrowid)
 
     def aggregate_metrics(
