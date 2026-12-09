@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
-# Long-lived classroom demo stack: FastAPI (8000) + Next.js (3000).
-# Clears listeners on those ports, then relaunches either server if it drops.
+# Classroom demo watchdog. From the repo root, after .venv and dashboard npm install:
+#   bash scripts/dev_stack.sh
+#
+# Binds FastAPI on port 8000 and Next.js on port 3000. Before the first bind, and
+# again before any relaunch, it kills whatever is already listening on that port
+# (zombie cleanup) so a stale process cannot hold it.
+#
+# It then polls API /health and the dashboard root every POLL_SECONDS (default 3).
+# If either check fails, that process is killed, its port is cleared, and it is
+# started again. The script stays in the foreground until Ctrl-C.
+#
+# After sourcing .env, classroom wiring is forced so the API does not follow a
+# different EVOGRAPH_DB (the full atlas file is data/evograph.db). Leave
+# NEXT_PUBLIC_API_URL unset so the browser uses the Next.js /api proxy
+# instead of calling port 8000 directly.
+#   EVOGRAPH_DB=./data/classroom_demo.db
+#   EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

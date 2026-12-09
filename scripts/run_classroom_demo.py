@@ -1,15 +1,19 @@
-"""Live classroom demo: fail on v0 refunds → evolve → succeed on v1.
+"""Live classroom demo: two evolve rounds, graph v0 → v1 → v2.
 
-Usage (under ~90s, repeatable):
-  cd /path/to/evograph
+Round 1 enforces verify_identity → issue_refund. Refund showcases fail on v0
+and pass on v1. classroom-show-file-1 still fails on v1.
+Round 2 enforces the remaining protected allows (get_file, cancel_order).
+The file showcase passes on v2.
+
+Usage (from the repo root):
+  export EVOGRAPH_DB=./data/classroom_demo.db
   export EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json
   python -m scripts.run_classroom_demo
 
-Point the API + dashboard at the same DB before class:
-  export EVOGRAPH_DB=./data/classroom_demo.db
-  export EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json
+``scripts/dev_stack.sh`` forces those two variables and serves the API on
+port 8000 and the dashboard on port 3000. Reset to v0 for a live click-through:
 
-Then run this script (or run phases live from the UI after ``--reset-only``).
+  python -m scripts.run_classroom_demo --reset-only
 """
 
 from __future__ import annotations

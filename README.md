@@ -12,7 +12,7 @@ Based on [Procedural Graphs (Lu et al., 2026)](https://arxiv.org/abs/2609.09153)
 | **Learn** | after train batch | refiner proposes graph edits → **val gate** commits or rejects |
 | **Guard** | enforced edges | hard blocks illegal tool calls (not just prompt advice) |
 
-The database (`EVOGRAPH_DB`, default `./data/evograph.db`) is the **single source of truth**: immutable `graph_version` snapshots, normalized `execution` / `execution_step` traces, `enforcer_decision`, `evolve_round`, and `rejected_edit` memory.
+The database (`EVOGRAPH_DB`) is the **single source of truth**: immutable `graph_version` snapshots, normalized `execution` / `execution_step` traces, `enforcer_decision`, `evolve_round`, and `rejected_edit` memory. The classroom demo uses `./data/classroom_demo.db`. The full 40-task atlas uses `./data/evograph.db`.
 
 ## Quick start (offline demo)
 
@@ -29,9 +29,46 @@ python -m scripts.run_baseline --offline
 python -m scripts.export_demo
 ```
 
+## Classroom demo (recommended)
+
+Python 3.12 or newer. From the repo root, create the virtualenv and install the dashboard once:
+
+```bash
+cd /path/to/evograph
+uv venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
+cd dashboard && npm install && cd ..
+```
+
+Copy `.env.example` to `.env` if you do not already have one. Leave `NEXT_PUBLIC_API_URL` unset so the browser talks to the Next.js `/api` proxy on port 3000 instead of calling port 8000 directly.
+
+Start both servers with the watchdog. It binds the API on **8000** and the dashboard on **3000**, kills anything already listening on those ports, and relaunches whichever process drops:
+
+```bash
+bash scripts/dev_stack.sh
+```
+
+The script forces the classroom database and task fixture after it sources `.env`:
+
+- `EVOGRAPH_DB=./data/classroom_demo.db`
+- `EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json`
+
+Open `http://127.0.0.1:3000`. Health check: `http://127.0.0.1:8000/health` (the `db` field should be `classroom_demo.db`).
+
+Reset the live graph to version 0 before narrating, then follow `DEMO_CLASSROOM.md`:
+
+```bash
+source .venv/bin/activate
+export EVOGRAPH_DB=./data/classroom_demo.db
+export EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json
+python -m scripts.run_classroom_demo --reset-only
+```
+
+The same module without `--reset-only` rehearses the full arc (two evolve rounds) and can write `classroom_demo_manifest.json`.
+
 ## Production (SQLite + OpenRouter)
 
-1. Copy `.env.example` → `.env` and set `EVOGRAPH_DB`, `OPENROUTER_API_KEY`, and optional `OPENAI_API_KEY` for embeddings.
+1. Copy `.env.example` → `.env`. For the full atlas, set `EVOGRAPH_DB=./data/evograph.db` and unset `EVOGRAPH_TASKS_FIXTURE`. Set `OPENROUTER_API_KEY`, and optional `OPENAI_API_KEY` for embeddings. Leave `NEXT_PUBLIC_API_URL` unset for local dashboard use.
 
 2. Seed G0:
 
@@ -47,7 +84,7 @@ python -m scripts.export_demo
    python -m api.main
    ```
 
-4. Dashboard:
+4. Dashboard (port 3000; API stays on port 8000). Prefer `bash scripts/dev_stack.sh` when you want the classroom database and the watchdog. To start Next.js alone:
 
    ```bash
    cd dashboard && npm install && npm run dev
@@ -83,10 +120,10 @@ graph/        Schema, SQLite store, localize, enforce, cache
 harness/      Solver, guidance, refiner, evolution
 api/          FastAPI + analytics + WebSocket
 dashboard/    Next.js — GraphView, Metrics, Trace, Analytics
-scripts/      seed, baseline, evolve, export_demo
+scripts/      seed, baseline, evolve, classroom demo, dev_stack watchdog
 tests/        pytest (API, store, gate, persistence)
 ```
 
 See `PLAN.md` for the original MongoDB-era spec (historical); runtime persistence is SQLite-only.
 
-**Live classroom demo:** `DEMO_CLASSROOM.md` and `python -m scripts.run_classroom_demo`.
+**Live classroom demo:** `DEMO_CLASSROOM.md`. Start servers with `bash scripts/dev_stack.sh`. Reset or rehearse with `python -m scripts.run_classroom_demo`.
