@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from graph.cache import GuidanceCache
 from graph.schema import Trace
 from graph.seed import build_g0
+from graph.sqlite_db import transaction
 from graph.store import GraphStore
 from harness.evolve import run_round
 from harness.llm import RuleBasedModel
@@ -39,6 +42,50 @@ def test_persist_evolve_round_row(store: GraphStore) -> None:
     ).fetchone()
     assert row is not None
     assert row["status"] == "invalid"
+    assert not store.db.in_transaction
+    with sqlite3.connect(store.db_path) as other:
+        assert other.execute(
+            "SELECT status FROM evolve_round WHERE round_id = ?", (rid,)
+        ).fetchone() == ("invalid",)
+
+    # No guidance-cache write or manual commit may rescue the next transaction.
+    store.persist_trace(
+        Trace(split="train", task_id="t1", graph_version=0, score=0.0, outcome="failed_goal")
+    )
+    assert not store.db.in_transaction
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+def test_evolve_round_joins_outer_transaction(store: GraphStore, rollback: bool) -> None:
+    store.seed(build_g0(), reset=True, reset_history=True)
+
+    def write_round() -> None:
+        with transaction(store.db):
+            store.persist_evolve_round(
+                round_number=1,
+                parent_version=0,
+                candidate_version=None,
+                status="invalid",
+                val_score=None,
+                test_score=None,
+                train_score=0.0,
+                rationale="",
+                error="empty",
+            )
+            assert store.db.in_transaction
+            with sqlite3.connect(store.db_path) as other:
+                assert other.execute("SELECT COUNT(*) FROM evolve_round").fetchone()[0] == 0
+            if rollback:
+                raise RuntimeError("abort outer transaction")
+
+    if rollback:
+        with pytest.raises(RuntimeError, match="abort outer transaction"):
+            write_round()
+    else:
+        write_round()
+    assert not store.db.in_transaction
+    with sqlite3.connect(store.db_path) as other:
+        assert other.execute("SELECT COUNT(*) FROM evolve_round").fetchone()[0] == (0 if rollback else 1)
 
 
 def test_guidance_cache_write_commits_before_persist_trace(store: GraphStore) -> None:

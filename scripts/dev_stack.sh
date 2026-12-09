@@ -26,6 +26,8 @@ DASH_URL="${DASH_URL:-http://127.0.0.1:3000}"
 POLL_SECONDS="${POLL_SECONDS:-3}"
 API_PID=""
 DASH_PID=""
+# Preserve an explicit shell override even when .env supplies its own default.
+OFFLINE_OVERRIDE="${EVOGRAPH_OFFLINE:-}"
 
 if [ -f ".env" ]; then
   set -a
@@ -37,6 +39,7 @@ fi
 # always wire the API to the reset-friendly classroom database.
 export EVOGRAPH_DB="./data/classroom_demo.db"
 export EVOGRAPH_TASKS_FIXTURE="env/fixtures/classroom_demo_tasks.json"
+export EVOGRAPH_OFFLINE="${OFFLINE_OVERRIDE:-${EVOGRAPH_OFFLINE:-true}}"
 
 free_port() {
   local port="$1"

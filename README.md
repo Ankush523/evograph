@@ -40,7 +40,7 @@ uv pip install -e ".[dev]"
 cd dashboard && npm install && cd ..
 ```
 
-Copy `.env.example` to `.env` if you do not already have one. Leave `NEXT_PUBLIC_API_URL` unset so the browser talks to the Next.js `/api` proxy on port 3000 instead of calling port 8000 directly.
+The classroom launcher defaults to offline mode, including when `.env` is absent; no API keys are needed. Optionally copy `.env.example` to `.env` for local configuration. Leave `NEXT_PUBLIC_API_URL` unset so the browser talks to the Next.js `/api` proxy on port 3000 instead of calling port 8000 directly.
 
 Start both servers with the watchdog. It binds the API on **8000** and the dashboard on **3000**, kills anything already listening on those ports, and relaunches whichever process drops:
 
@@ -53,6 +53,8 @@ The script forces the classroom database and task fixture after it sources `.env
 - `EVOGRAPH_DB=./data/classroom_demo.db`
 - `EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json`
 
+It defaults `EVOGRAPH_OFFLINE` to `true`. To explicitly use online mode, provide `OPENROUTER_API_KEY` in your environment or `.env` and run `EVOGRAPH_OFFLINE=false bash scripts/dev_stack.sh`. An explicit shell setting takes precedence over `.env` for this flag.
+
 Open `http://127.0.0.1:3000`. Health check: `http://127.0.0.1:8000/health` (the `db` field should be `classroom_demo.db`).
 
 Reset the live graph to version 0 before narrating, then follow `DEMO_CLASSROOM.md`:
@@ -64,7 +66,12 @@ export EVOGRAPH_TASKS_FIXTURE=env/fixtures/classroom_demo_tasks.json
 python -m scripts.run_classroom_demo --reset-only
 ```
 
-The same module without `--reset-only` rehearses the full arc (two evolve rounds) and can write `classroom_demo_manifest.json`.
+The same module without `--reset-only` rehearses the full arc (ten tasks, two evolve rounds) offline. To regenerate the manifest using a fresh temporary database:
+
+```bash
+demo_tmp=$(mktemp -d)
+python -m scripts.run_classroom_demo --db-path "$demo_tmp/classroom.db" --json-out classroom_demo_manifest.json
+```
 
 ## Production (SQLite + OpenRouter)
 
