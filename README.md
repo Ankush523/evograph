@@ -88,3 +88,5 @@ tests/        pytest (API, store, gate, persistence)
 ```
 
 See `PLAN.md` for the original MongoDB-era spec (historical); runtime persistence is SQLite-only.
+
+**Live classroom demo:** `DEMO_CLASSROOM.md` and `python -m scripts.run_classroom_demo`.

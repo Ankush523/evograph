@@ -116,6 +116,14 @@ def test_production_build_state_requires_openrouter(monkeypatch, tmp_path) -> No
         build_state(offline=False, db_path=tmp_path / "prod.db")
 
 
+def test_list_tasks(client: TestClient) -> None:
+    r = client.get("/tasks")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] >= 40
+    assert any(t["id"] == "test-refund-001" for t in body["tasks"])
+
+
 def test_analytics_evolution(client: TestClient) -> None:
     r = client.get("/analytics/evolution")
     assert r.status_code == 200

@@ -1,24 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GraphView } from "@/components/GraphView";
 import { AnalyticsPanel } from "@/components/AnalyticsPanel";
 import { MetricsPanel } from "@/components/MetricsPanel";
+import { TaskList } from "@/components/TaskList";
 import { TracePanel } from "@/components/TracePanel";
+import { BackendBanner } from "@/components/BackendBanner";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { useBackendHealth } from "@/hooks/useBackendHealth";
+import { useRunPlayback } from "@/hooks/useRunPlayback";
 import {
+  checkBackendHealth,
   evolveRound,
   fetchGraph,
   fetchMetrics,
+  fetchTasks,
   fetchTraces,
   fetchVersions,
   liveWsUrl,
-  runTask,
+  runTaskStream,
   type GraphEdge,
   type GraphPayload,
   type MetricsPayload,
+  type TaskRow,
 } from "@/lib/api";
 
-const DEMO_TASK = "test-refund-001";
+const FALLBACK_DEMO_TASK = "classroom-show-refund-1";
 
 export default function HomePage() {
   const [graph, setGraph] = useState<GraphPayload | null>(null);
@@ -27,47 +35,103 @@ export default function HomePage() {
     Array<{ version: number; status: string; val_score?: number; test_score?: number }>
   >([]);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
-  const [highlightNode, setHighlightNode] = useState<string | null>(null);
   const [trace, setTrace] = useState<Record<string, unknown> | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
-  const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [analyticsTick, setAnalyticsTick] = useState(0);
+  const [tasks, setTasks] = useState<TaskRow[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [wsLive, setWsLive] = useState(false);
+  const { online: backendOnline, lastError: backendError, checking: backendChecking, retryNow } =
+    useBackendHealth();
 
-  const refresh = useCallback(async (version?: number | null) => {
-    const v = version ?? selectedVersion ?? undefined;
-    const [g, m, vers] = await Promise.all([
-      fetchGraph(v ?? undefined),
-      fetchMetrics(),
-      fetchVersions(),
-    ]);
-    setGraph(g);
-    setMetrics(m);
-    setVersions(vers);
-    if (selectedVersion == null && g.version != null) setSelectedVersion(g.version);
+  const playback = useRunPlayback();
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+
+  const demoTaskId =
+    selectedTaskId ??
+    tasks.find((t) => t.id === FALLBACK_DEMO_TASK)?.id ??
+    tasks.find((t) => t.split === "test")?.id ??
+    tasks[0]?.id ??
+    FALLBACK_DEMO_TASK;
+
+  const refresh = useCallback(async (graphVersionOverride?: number) => {
+    const graphVersion =
+      graphVersionOverride !== undefined
+        ? graphVersionOverride
+        : selectedVersion ?? undefined;
+    if (!(await checkBackendHealth())) {
+      setLoadError("API unreachable at /api/health (is FastAPI running on port 8000?)");
+      return false;
+    }
+    try {
+      const [g, m, vers] = await Promise.all([
+        fetchGraph(graphVersion),
+        fetchMetrics(),
+        fetchVersions(),
+      ]);
+      setGraph(g);
+      setMetrics(m);
+      setVersions(vers);
+      setLoadError(null);
+      fetchTasks()
+        .then((rows) => {
+          setTasks(rows);
+          setSelectedTaskId((prev) => {
+            if (prev) return prev;
+            const preferred = rows.find((t) => t.id === FALLBACK_DEMO_TASK);
+            return preferred?.id ?? rows[0]?.id ?? null;
+          });
+        })
+        .catch(() => undefined);
+      if (selectedVersion == null && g.version != null) setSelectedVersion(g.version);
+      return true;
+    } catch (e) {
+      const msg = String(e);
+      setLoadError(msg);
+      return false;
+    }
   }, [selectedVersion]);
 
   useEffect(() => {
-    refresh(null).catch((e) => pushLog(String(e)));
+    refresh().catch((e) => setLoadError(String(e)));
   }, [refresh]);
+
+  useEffect(() => {
+    if (backendOnline) {
+      setLoadError((prev) =>
+        prev?.includes("API unreachable") || prev?.includes("/api/health") ? null : prev,
+      );
+    }
+  }, [backendOnline]);
 
   useEffect(() => {
     if (selectedVersion == null) return;
     fetchGraph(selectedVersion)
       .then(setGraph)
-      .catch((e) => pushLog(String(e)));
+      .catch(() => undefined);
   }, [selectedVersion]);
 
   useEffect(() => {
     const ws = new WebSocket(liveWsUrl());
+    ws.onopen = () => setWsLive(true);
+    ws.onclose = () => setWsLive(false);
     ws.onmessage = (ev) => {
       try {
-        const msg = JSON.parse(ev.data);
-        pushLog(`${msg.type}: ${JSON.stringify(msg).slice(0, 120)}`);
-        if (msg.type === "step" && msg.node) setHighlightNode(msg.node);
-        if (msg.type === "score") refresh(null);
+        const msg = JSON.parse(ev.data) as Record<string, unknown>;
+        if (msg.type === "score" && !playbackRef.current.isRunActive()) {
+          refresh().catch(() => undefined);
+        }
         if (msg.type === "committed") {
-          refresh(null);
+          const v = msg.version != null ? Number(msg.version) : null;
+          if (v != null && !Number.isNaN(v)) {
+            setSelectedVersion(v);
+            refresh(v).catch(() => undefined);
+          } else {
+            refresh().catch(() => undefined);
+          }
           setSelectedEdge(null);
         }
       } catch {
@@ -81,21 +145,26 @@ export default function HomePage() {
     };
   }, [refresh]);
 
-  function pushLog(line: string) {
-    setLog((prev) => [line, ...prev].slice(0, 40));
-  }
-
-  async function onRunDemo() {
+  async function runTaskById(taskId: string) {
+    if (busy || playback.playing) return;
     setBusy(true);
+    setSelectedTaskId(taskId);
+    setTrace(null);
+    playback.beginRun();
     try {
-      const result = await runTask(DEMO_TASK);
-      pushLog(`run ${DEMO_TASK} score=${result.score}`);
-      const tr = await fetchTraces(DEMO_TASK);
-      setTrace(tr.traces[tr.traces.length - 1] ?? null);
-      await refresh(null);
+      const result = await runTaskStream(taskId, (ev) => {
+        if (ev.type === "complete" || ev.type === "error") return;
+        playbackRef.current.ingestLiveEvent(ev);
+      });
+      const tr = await fetchTraces(taskId);
+      const doc = tr.traces[tr.traces.length - 1] ?? null;
+      setTrace(doc);
+      playback.applyTrace(doc);
+      await refresh();
       setAnalyticsTick((t) => t + 1);
     } catch (e) {
-      pushLog(String(e));
+      setLoadError(String(e));
+      playback.pause();
     } finally {
       setBusy(false);
     }
@@ -105,16 +174,21 @@ export default function HomePage() {
     setBusy(true);
     try {
       const result = await evolveRound();
-      pushLog(`evolve ${result.status} v${result.version}`);
-      if (result.status === "committed" && graph) {
-        const next = await fetchGraph(Number(result.version));
+      const version =
+        result.version != null ? Number(result.version) : undefined;
+      if (result.status === "committed" && version != null) {
+        setSelectedVersion(version);
+        const next = await fetchGraph(version);
+        setGraph(next);
         const enforced = next.edges.find((e) => e.enforced);
         if (enforced) setSelectedEdge(enforced);
+        await refresh(version);
+      } else {
+        await refresh();
       }
-      await refresh(null);
       setAnalyticsTick((t) => t + 1);
     } catch (e) {
-      pushLog(String(e));
+      setLoadError(String(e));
     } finally {
       setBusy(false);
     }
@@ -125,61 +199,180 @@ export default function HomePage() {
     [graph],
   );
 
+  const liveVersion = metrics?.live?.version ?? graph?.version;
+  const graphHighlight = playback.highlightNode;
+
+  const actionsDisabled = busy || playback.playing || !backendOnline;
+
   return (
-    <main style={{ padding: 24, maxWidth: 1280, margin: "0 auto" }}>
-      <header style={{ marginBottom: 20 }}>
-        <h1 style={{ margin: 0 }}>EvoGraph</h1>
-        <p className="muted" style={{ margin: "8px 0 0" }}>
-          Procedural memory harness — graph steers, evolves, and enforces guardrails
-        </p>
-        <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-          <button disabled={busy} onClick={onRunDemo}>
-            Run demo task ({DEMO_TASK})
-          </button>
-          <button disabled={busy} onClick={onEvolve}>
-            Evolve one round
-          </button>
-          <button disabled={busy} onClick={() => refresh(null)}>
-            Refresh
-          </button>
+    <>
+      <BackendBanner
+        online={backendOnline}
+        checking={backendChecking}
+        message={backendError ?? loadError}
+        onRetry={() => {
+          retryNow().then((ok) => {
+            if (ok) refresh();
+          });
+        }}
+      />
+      <header className="site-header" role="banner">
+        <div className="page-container site-header__inner">
+          <div className="brand">
+            <svg
+              className="brand-mark"
+              viewBox="0 0 32 32"
+              aria-hidden
+              focusable="false"
+            >
+              <path
+                d="M8 23.5 L16 8.5 L25 18.5 M16 8.5 L22.5 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+              <circle cx="8" cy="23.5" r="3.4" />
+              <circle cx="16" cy="8.5" r="3.4" />
+              <circle cx="25" cy="18.5" r="3.4" />
+              <circle cx="22.5" cy="24" r="2.5" />
+            </svg>
+            <div>
+              <h1>EvoGraph</h1>
+              <p className="brand-tagline">Live procedural graph harness</p>
+            </div>
+          </div>
+          <div className="header-badges">
+            <ThemeToggle />
+            {liveVersion != null && (
+              <span className="badge badge--version badge--compact">Graph v{liveVersion}</span>
+            )}
+            {enforcedEdges.length > 0 && (
+              <span className="badge badge--enforced badge--compact">{enforcedEdges.length} enforced</span>
+            )}
+            <span className={`badge badge--compact${wsLive ? " badge--live" : ""}`}>
+              {wsLive && <span className="badge-dot" aria-hidden />}
+              {wsLive ? "Live WS" : "WS connecting…"}
+            </span>
+          </div>
         </div>
       </header>
 
-      <div className="row">
-        <div className="col panel">
-          <h3 style={{ marginTop: 0 }}>
-            Graph {graph ? `v${graph.version}` : ""}
-            {enforcedEdges.length > 0 && (
-              <span style={{ color: "#f87171", fontSize: 13, marginLeft: 8 }}>
-                {enforcedEdges.length} enforced
+      <div className="demo-bar" role="toolbar" aria-label="Demo actions">
+        <div className="page-container demo-bar__inner">
+          <div className="demo-bar__card">
+            <span className="demo-bar-label">Classroom demo</span>
+            <div className="demo-bar-actions">
+              <button
+                type="button"
+                className="btn btn--primary btn--compact"
+                disabled={actionsDisabled || !demoTaskId}
+                onClick={() => runTaskById(demoTaskId)}
+              >
+                Run task
+              </button>
+              <button
+                type="button"
+                className="btn btn--success btn--compact"
+                disabled={actionsDisabled}
+                onClick={onEvolve}
+              >
+                Evolve once
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--compact"
+                disabled={busy}
+                onClick={() => {
+                  fetchMetrics()
+                    .then((m) => {
+                      const liveV = m.live?.version;
+                      if (liveV != null) setSelectedVersion(liveV);
+                      return refresh(liveV);
+                    })
+                    .catch(() => undefined);
+                }}
+              >
+                Refresh
+              </button>
+            </div>
+            <p className="demo-bar-hint">
+              <span className="demo-bar-hint__label">Active task</span>
+              <strong className="mono">{demoTaskId}</strong>
+              <span className="demo-bar-hint__status">
+                {busy
+                  ? "Running on server…"
+                  : playback.playing
+                    ? "Playback in progress…"
+                    : "Select a test task below."}
               </span>
-            )}
-          </h3>
-          {graph ? (
-            <GraphView nodes={graph.nodes} edges={graph.edges} highlightNode={highlightNode} />
-          ) : (
-            <p className="muted">Loading graph…</p>
-          )}
-        </div>
-        <div className="col" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <MetricsPanel
-            metrics={metrics}
-            versions={versions}
-            selectedVersion={selectedVersion}
-            onSelectVersion={setSelectedVersion}
-          />
-          <TracePanel trace={trace} selectedEdge={selectedEdge} />
-          <AnalyticsPanel refreshToken={analyticsTick} />
-          <div className="panel">
-            <h3 style={{ marginTop: 0 }}>Live log</h3>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#94a3b8" }}>
-              {log.map((l, i) => (
-                <li key={i}>{l}</li>
-              ))}
-            </ul>
+            </p>
           </div>
         </div>
       </div>
-    </main>
+
+      <main className="main-content page-container">
+        {loadError && (
+          <div className="alert alert--error" role="alert">
+            Could not reach API: {loadError}
+          </div>
+        )}
+
+        <div className="layout-grid">
+          <div className="layout-main">
+          <section className="panel panel--hero" aria-labelledby="graph-heading">
+            <div className="panel-header">
+              <div>
+                <h2 id="graph-heading" className="panel-title">
+                  Procedural graph
+                </h2>
+                <p className="panel-subtitle">
+                  v{graph?.version ?? "…"} · green enforced · red dashed unguarded · playback highlight
+                </p>
+              </div>
+            </div>
+            {graph && graph.nodes.length > 0 ? (
+              <GraphView
+                nodes={graph.nodes}
+                edges={graph.edges}
+                highlightNode={graphHighlight}
+              />
+            ) : loadError ? (
+              <p className="muted">Graph unavailable until the API is reachable.</p>
+            ) : (
+              <p className="muted">Loading graph…</p>
+            )}
+          </section>
+          </div>
+
+          <aside className="sidebar-stack">
+            <TaskList
+              tasks={tasks}
+              selectedTaskId={selectedTaskId}
+              onSelect={setSelectedTaskId}
+              onRun={runTaskById}
+              busy={actionsDisabled}
+            />
+            <TracePanel
+              trace={trace ?? playback.traceMeta}
+              selectedEdge={selectedEdge}
+              steps={playback.steps}
+              displayIndex={playback.displayIndex}
+              playing={playback.playing}
+              onPlay={playback.play}
+              onPause={playback.pause}
+              onReplay={playback.replay}
+            />
+            <MetricsPanel
+              metrics={metrics}
+              versions={versions}
+              selectedVersion={selectedVersion}
+              onSelectVersion={setSelectedVersion}
+            />
+            <AnalyticsPanel refreshToken={analyticsTick} />
+          </aside>
+        </div>
+      </main>
+    </>
   );
 }

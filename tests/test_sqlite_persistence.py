@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
+
+from graph.cache import GuidanceCache
 from graph.schema import Trace
 from graph.seed import build_g0
 from graph.store import GraphStore
@@ -36,6 +39,34 @@ def test_persist_evolve_round_row(store: GraphStore) -> None:
     ).fetchone()
     assert row is not None
     assert row["status"] == "invalid"
+
+
+def test_guidance_cache_write_commits_before_persist_trace(store: GraphStore) -> None:
+    """Guidance cache writes must not leave an open transaction (executions never commit)."""
+    store.seed(build_g0(), reset=True, reset_history=True)
+    cache = GuidanceCache(store)
+    cache.set(0, "Start", "query-hash-1", "verify before refund")
+    assert not store.db.in_transaction
+
+    store.persist_trace(
+        Trace(
+            split="train",
+            task_id="t1",
+            graph_version=0,
+            score=0.0,
+            outcome="policy_violation",
+        )
+    )
+    assert not store.db.in_transaction
+
+    path = store.db_path
+    assert path is not None
+    other = sqlite3.connect(str(path))
+    try:
+        count = other.execute("SELECT COUNT(*) FROM execution").fetchone()[0]
+    finally:
+        other.close()
+    assert count == 1
 
 
 def test_run_round_writes_evolve_round(store: GraphStore) -> None:

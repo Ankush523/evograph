@@ -37,37 +37,49 @@ export function AnalyticsPanel({ refreshToken = 0 }: Props) {
     if (selected) load(selected);
   }, [selected, load, refreshToken]);
 
-  const cols =
-    rows.length > 0
-      ? Object.keys(rows[0] as object)
-      : [];
+  const cols = rows.length > 0 ? Object.keys(rows[0] as object) : [];
 
   return (
-    <div className="panel">
-      <h3 style={{ marginTop: 0 }}>SQL analytics</h3>
-      <select
-        value={selected}
-        onChange={(e) => setSelected(e.target.value)}
-        style={{ marginBottom: 12, width: "100%" }}
-      >
-        {names.map((n) => (
-          <option key={n} value={n}>
-            {n}
-          </option>
-        ))}
-      </select>
-      {error && <p style={{ color: "#f87171", fontSize: 13 }}>{error}</p>}
+    <section className="panel panel--analytics" aria-labelledby="analytics-heading">
+      <div className="panel-header--split">
+        <div className="panel-header-main">
+          <h2 id="analytics-heading" className="panel-title">
+            Analytics
+          </h2>
+          <p className="panel-subtitle">
+            SQLite aggregates — evolution, failures, blocks.
+          </p>
+        </div>
+        {rows.length > 0 && (
+          <div className="panel-header-actions">
+            <span className="badge badge--version">{rows.length} rows</span>
+          </div>
+        )}
+      </div>
+      <label className="field-row field-row--stack">
+        Query
+        <select
+          className="select"
+          value={selected}
+          onChange={(e) => setSelected(e.target.value)}
+        >
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && <div className="alert alert--error alert--compact">{error}</div>}
       {rows.length === 0 && !error ? (
-        <p className="muted">No rows yet — run tasks to populate executions.</p>
+        <p className="empty-state">No rows yet — run tasks to populate executions.</p>
       ) : (
-        <div style={{ overflowX: "auto", maxHeight: 220 }}>
-          <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse" }}>
+        <div className="table-wrap table-wrap--scroll table-wrap--flush">
+          <table className="table table--analytics">
             <thead>
               <tr>
                 {cols.map((c) => (
-                  <th key={c} style={{ textAlign: "left", padding: "4px 6px", color: "#94a3b8" }}>
-                    {c}
-                  </th>
+                  <th key={c}>{c}</th>
                 ))}
               </tr>
             </thead>
@@ -75,7 +87,7 @@ export function AnalyticsPanel({ refreshToken = 0 }: Props) {
               {rows.slice(0, 30).map((row, i) => (
                 <tr key={i}>
                   {cols.map((c) => (
-                    <td key={c} style={{ padding: "4px 6px", borderTop: "1px solid #1e293b" }}>
+                    <td key={c} className="mono">
                       {String((row as Record<string, unknown>)[c] ?? "")}
                     </td>
                   ))}
@@ -85,6 +97,6 @@ export function AnalyticsPanel({ refreshToken = 0 }: Props) {
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 }

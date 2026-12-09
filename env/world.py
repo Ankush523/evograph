@@ -31,7 +31,11 @@ class World:
         self._customers_master: list[dict[str, Any]] = _load_fixture("customers.json")
         self._orders_master: list[dict[str, Any]] = _load_fixture("orders.json")
         self._files_master: list[dict[str, Any]] = _load_fixture("files.json")
-        self._tasks_master: list[dict[str, Any]] = _load_fixture("tasks.json")
+        from graph.sqlite_db import resolve_tasks_fixture
+
+        self._tasks_master: list[dict[str, Any]] = json.loads(
+            resolve_tasks_fixture().read_text(encoding="utf-8")
+        )
         policies = _load_json("policies.json")
         if not isinstance(policies, dict):
             raise ValueError("Fixture policies.json must be a JSON object")

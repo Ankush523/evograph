@@ -13,6 +13,7 @@ from env.world import World
 from graph.cache import GuidanceCache
 from graph.schema import Graph
 from graph.seed import build_g0
+from graph.sqlite_db import resolve_evograph_db_path, resolve_tasks_fixture
 from graph.store import GraphStore
 from harness.llm import ModelClient, OpenRouterClient, RuleBasedModel
 from harness.refiner import DeterministicRefiner, LLMRefiner, Refiner
@@ -86,7 +87,7 @@ class AppState:
 
 
 def _load_tasks(split: str | None = None) -> list[dict[str, Any]]:
-    with (FIXTURES / "tasks.json").open(encoding="utf-8") as f:
+    with resolve_tasks_fixture().open(encoding="utf-8") as f:
         tasks = json.load(f)
     if split is None:
         return list(tasks)
@@ -109,6 +110,8 @@ def build_state(
     resolved_path: Path | str | None = db_path or os.environ.get("EVOGRAPH_DB")
     if memory_db and resolved_path is None:
         resolved_path = Path(tempfile.mkdtemp(prefix="evograph-")) / "evograph.db"
+    else:
+        resolved_path = resolve_evograph_db_path(resolved_path)
 
     store = GraphStore(db_path=resolved_path)
 

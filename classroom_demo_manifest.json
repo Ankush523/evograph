@@ -1,0 +1,114 @@
+{
+  "scenario": "8-task classroom set: naive agent tries refunds before verify on G0 (World policy failures); evolution enforces verify\u2192refund edges; agent recovers via HARNESS_BLOCK + verify on G1.",
+  "showcase_tasks": [
+    "classroom-show-refund-1",
+    "classroom-show-refund-2",
+    "classroom-show-status-1"
+  ],
+  "before_showcase": [
+    {
+      "task_id": "classroom-show-refund-1",
+      "score": 0.0,
+      "outcome": "policy_violation",
+      "enforced_blocks": 0,
+      "graph_version": 0
+    },
+    {
+      "task_id": "classroom-show-refund-2",
+      "score": 0.0,
+      "outcome": "policy_violation",
+      "enforced_blocks": 0,
+      "graph_version": 0
+    },
+    {
+      "task_id": "classroom-show-status-1",
+      "score": 1.0,
+      "outcome": "success",
+      "enforced_blocks": 0,
+      "graph_version": 0
+    }
+  ],
+  "after_showcase": [
+    {
+      "task_id": "classroom-show-refund-1",
+      "score": 1.0,
+      "outcome": "success",
+      "enforced_blocks": 1,
+      "graph_version": 1
+    },
+    {
+      "task_id": "classroom-show-refund-2",
+      "score": 1.0,
+      "outcome": "success",
+      "enforced_blocks": 1,
+      "graph_version": 1
+    },
+    {
+      "task_id": "classroom-show-status-1",
+      "score": 1.0,
+      "outcome": "success",
+      "enforced_blocks": 0,
+      "graph_version": 1
+    }
+  ],
+  "before_refund_mean": 0.0,
+  "after_refund_mean": 1.0,
+  "evolve_round": {
+    "status": "committed",
+    "version": 1,
+    "val_score": 0.0,
+    "test_score": 1.0
+  },
+  "sqlite": {
+    "graph_versions": [
+      {
+        "version": 0,
+        "status": "committed",
+        "val_score": 0.0,
+        "test_score": null
+      },
+      {
+        "version": 1,
+        "status": "committed",
+        "val_score": 0.0,
+        "test_score": 1.0
+      }
+    ],
+    "executions": [
+      {
+        "graph_version": 0,
+        "runs": 8,
+        "successes": 1,
+        "failures": 7
+      },
+      {
+        "graph_version": 1,
+        "runs": 6,
+        "successes": 6,
+        "failures": 0
+      }
+    ],
+    "enforcer_blocks_by_version": [
+      {
+        "graph_version": 1,
+        "block_count": 4
+      }
+    ],
+    "enforced_edges_on_live": 5,
+    "evolve_rounds": [
+      {
+        "round_number": 1,
+        "status": "committed",
+        "parent_version": 0,
+        "candidate_version": 1,
+        "val_score": 0.0
+      }
+    ]
+  },
+  "elapsed_seconds": 0.0,
+  "dashboard_task_ids": {
+    "primary_demo": "classroom-show-refund-1",
+    "second_refund": "classroom-show-refund-2",
+    "control_status": "classroom-show-status-1"
+  }
+}

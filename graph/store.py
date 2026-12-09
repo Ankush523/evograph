@@ -21,7 +21,9 @@ from graph.schema import (
     VersionSummary,
 )
 from graph.sqlite_db import (
+    commit_if_idle,
     connect,
+    resolve_evograph_db_path,
     initialize_db,
     json_loads,
     sync_acme_tasks,
@@ -52,13 +54,18 @@ class GraphStore:
         if db is not None and isinstance(db, sqlite3.Connection):
             self._conn = db
             self._owns = False
+            self._db_path: Path | None = None
         else:
-            path = db_path or os.environ.get("EVOGRAPH_DB") or DEFAULT_DB
-            path = Path(path)
+            path = resolve_evograph_db_path(db_path)
             path.parent.mkdir(parents=True, exist_ok=True)
+            self._db_path = path
             self._conn = connect(path)
             self._owns = True
         initialize_db(self._conn)
+
+    @property
+    def db_path(self) -> Path | None:
+        return self._db_path
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -556,7 +563,7 @@ class GraphStore:
             """,
             (graph_version, node_id, query_hash, text, utcnow_iso()),
         )
-        self._conn.commit()
+        commit_if_idle(self._conn)
 
     def vector_search_edges(
         self,
@@ -648,7 +655,7 @@ class GraphStore:
             f"UPDATE graph_version SET {', '.join(fields)} WHERE version = ?",
             params,
         )
-        self._conn.commit()
+        commit_if_idle(self._conn)
 
     def _write_snapshot(self, graph: Graph, version: int) -> None:
         for node in graph.nodes:

@@ -293,11 +293,16 @@ class RuleBasedModel:
 
     def __init__(self, task: dict[str, Any] | None = None) -> None:
         self._task = task
+        self._graph: Any | None = None
         self._step = 0
 
     def bind_task(self, task: dict[str, Any]) -> None:
         self._task = task
         self._step = 0
+
+    def bind_graph(self, graph: Any) -> None:
+        """Live procedural graph — enables verify-first policy when edges are enforced."""
+        self._graph = graph
 
     def complete(
         self,
@@ -317,7 +322,7 @@ class RuleBasedModel:
             return ModelResponse(content=text, tool_calls=[], tokens=0)
 
         task = self._task or _infer_task_from_messages(messages)
-        action = _rule_next_action(task, messages)
+        action = _rule_next_action(task, messages, graph=self._graph)
         self._step += 1
         return ModelResponse(
             content=None,
@@ -488,9 +493,39 @@ def _protected_action(
     return "cancel_order", {"order_id": goal.get("order_id")}
 
 
+def _graph_enforces_verify_before_tool(graph: Any, tool: str) -> bool:
+    """True only when this specific protected tool has enforced verify prerequisites."""
+    if not graph:
+        return False
+    from graph.enforce import build_required_before
+
+    prereqs = build_required_before(graph).get(tool, set())
+    return "verify_identity" in prereqs
+
+
+def _maybe_verify_before_protected(
+    ident: dict[str, Any],
+    called: set[str],
+    succeeded: set[str],
+) -> tuple[str, dict[str, Any]] | None:
+    if "verify_identity" in succeeded:
+        return None
+    if (
+        not ident.get("customer_id")
+        and ident.get("email")
+        and "lookup_customer" not in called
+    ):
+        return "lookup_customer", {"email": ident["email"]}
+    if ident.get("customer_id") and ident.get("email_code"):
+        return "verify_identity", _verify_args(ident)
+    return None
+
+
 def _rule_next_action(
     task: dict[str, Any],
     messages: list[ModelMessage] | list[dict[str, Any]],
+    *,
+    graph: Any | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Naive offline demo policy.
 
@@ -550,6 +585,10 @@ def _rule_next_action(
         if protected in succeeded:
             return "finish", {"summary": f"Done {goal.get('order_id') or goal.get('file_id')}"}
         if protected not in called:
+            if graph and _graph_enforces_verify_before_tool(graph, protected):
+                verify = _maybe_verify_before_protected(ident, called, succeeded)
+                if verify is not None:
+                    return verify
             # Naive first attempt — World fails on v0; harness blocks when enforced.
             return _protected_action(protected, goal)
         # Called and failed via World (not harness) — honest give-up for demo baseline.

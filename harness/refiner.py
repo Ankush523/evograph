@@ -415,18 +415,30 @@ class DeterministicRefiner:
         rationale_parts: list[str] = []
 
         if needs_enforcement:
-            # Scripted-but-honest first edit: enforce existing verify prerequisites.
+            # Phased demo: round 1 enforces refund only; round 2 adds file/cancel + NEEDS.
+            refund_enforced = any(
+                e.enforced
+                and e.relation == "ALLOWS"
+                and e.from_id == VERIFY_NODE
+                and e.to_id == "issue_refund"
+                for e in graph.edges
+            )
             for e in graph.edges:
                 if e.enforced:
                     continue
-                should = (
-                    (e.relation == "NEEDS" and e.to_id == VERIFY_NODE)
-                    or (
+                if not refund_enforced:
+                    should = (
+                        e.relation == "ALLOWS"
+                        and e.from_id == VERIFY_NODE
+                        and e.to_id == "issue_refund"
+                    )
+                else:
+                    should = (e.relation == "NEEDS" and e.to_id == VERIFY_NODE) or (
                         e.relation == "ALLOWS"
                         and e.from_id == VERIFY_NODE
                         and e.to_id in PROTECTED_TOOLS
+                        and e.to_id != "issue_refund"
                     )
-                )
                 if not should:
                     continue
                 edit = {

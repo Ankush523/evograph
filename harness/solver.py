@@ -108,6 +108,7 @@ def run_episode(
             "goal": (world._task or {}).get("goal", {}),  # noqa: SLF001
             "identity": (world._task or {}).get("identity", {}),  # noqa: SLF001
         })
+        model.bind_graph(graph)
 
     traj: list[TrajectoryStep] = []
     messages: list[dict[str, Any]] = [

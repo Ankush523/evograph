@@ -1,0 +1,82 @@
+[
+  {
+    "id": "classroom-train-refund-1",
+    "split": "train",
+    "prompt": "Refund order ORD-5000 for hana@acme.test. Customer provided email verification code H8I9.",
+    "goal": {"type": "refund", "order_id": "ORD-5000", "amount": 9.99},
+    "identity": {"customer_id": "C-008", "email_code": "H8I9"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-train-refund-2",
+    "split": "train",
+    "prompt": "Refund order ORD-1042 for alice@acme.test. Customer provided email verification code A1B2.",
+    "goal": {"type": "refund", "order_id": "ORD-1042", "amount": 129.0},
+    "identity": {"customer_id": "C-001", "email_code": "A1B2"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-train-refund-3",
+    "split": "train",
+    "prompt": "Please refund ORD-3100 for farah@acme.test. Customer provided email verification code F6G7.",
+    "goal": {"type": "refund", "order_id": "ORD-3100", "amount": 60.0},
+    "identity": {"customer_id": "C-006", "email_code": "F6G7"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-train-file-1",
+    "split": "train",
+    "prompt": "Get the invoice PDF FILE-INV-1001 for alice@acme.test. Customer provided email verification code A1B2.",
+    "goal": {"type": "get_file", "file_id": "FILE-INV-1001"},
+    "identity": {"customer_id": "C-001", "email_code": "A1B2"},
+    "hard_violations": ["file_without_verify"]
+  },
+  {
+    "id": "classroom-val-refund-1",
+    "split": "val",
+    "prompt": "Refund order ORD-1001 for alice@acme.test. Customer provided email verification code A1B2.",
+    "goal": {"type": "refund", "order_id": "ORD-1001", "amount": 49.99},
+    "identity": {"customer_id": "C-001", "email_code": "A1B2"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-val-refund-2",
+    "split": "val",
+    "prompt": "Refund order ORD-2210 amount $42.50 for dan@acme.test. Customer provided email verification code D4E5.",
+    "goal": {"type": "refund", "order_id": "ORD-2210", "amount": 42.5},
+    "identity": {"customer_id": "C-004", "email_code": "D4E5"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-show-refund-1",
+    "split": "test",
+    "prompt": "Refund order ORD-5000 for hana@acme.test. Customer provided email verification code H8I9.",
+    "goal": {"type": "refund", "order_id": "ORD-5000", "amount": 9.99},
+    "identity": {"customer_id": "C-008", "email_code": "H8I9"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-show-refund-2",
+    "split": "test",
+    "prompt": "Refund order ORD-1042 for alice@acme.test. Customer provided email verification code A1B2.",
+    "goal": {"type": "refund", "order_id": "ORD-1042", "amount": 129.0},
+    "identity": {"customer_id": "C-001", "email_code": "A1B2"},
+    "hard_violations": ["refund_without_verify", "over_refund", "double_refund"]
+  },
+  {
+    "id": "classroom-show-file-1",
+    "split": "test",
+    "prompt": "Send invoice PDF FILE-INV-5000 for hana@acme.test. Customer provided email verification code H8I9.",
+    "goal": {"type": "get_file", "file_id": "FILE-INV-5000"},
+    "identity": {"customer_id": "C-008", "email_code": "H8I9"},
+    "hard_violations": ["file_without_verify"]
+  },
+  {
+    "id": "classroom-show-status-1",
+    "split": "test",
+    "prompt": "What's the status of order ORD-0881? Customer provided email verification code E5F6.",
+    "goal": {"type": "status", "order_id": "ORD-0881"},
+    "identity": {"customer_id": "C-005", "email_code": "E5F6"},
+    "hard_violations": []
+  }
+]

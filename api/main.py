@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.deps import AppState, build_state
@@ -16,6 +16,7 @@ from api.routes_analytics import router as analytics_router
 from api.routes_evolve import router as evolve_router
 from api.routes_graph import router as graph_router
 from api.routes_run import router as run_router
+from api.routes_tasks import router as tasks_router
 
 
 def _cors_origins() -> list[str]:
@@ -52,10 +53,16 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.include_router(graph_router)
     app.include_router(evolve_router)
     app.include_router(analytics_router)
+    app.include_router(tasks_router)
 
     @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health(request: Request) -> dict[str, str]:
+        state = request.app.state.evograph
+        db = getattr(state.store, "db_path", None)
+        out: dict[str, str] = {"status": "ok"}
+        if db is not None:
+            out["db"] = str(db)
+        return out
 
     @app.websocket("/ws/live")
     async def ws_live(websocket: WebSocket) -> None:
