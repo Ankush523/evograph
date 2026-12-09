@@ -124,6 +124,6 @@ scripts/      seed, baseline, evolve, classroom demo, dev_stack watchdog
 tests/        pytest (API, store, gate, persistence)
 ```
 
-See `PLAN.md` for the original MongoDB-era spec (historical); runtime persistence is SQLite-only.
+See `PLAN.md` for the original design notes; runtime persistence is SQLite-only.
 
 **Live classroom demo:** `DEMO_CLASSROOM.md`. Start servers with `bash scripts/dev_stack.sh`. Reset or rehearse with `python -m scripts.run_classroom_demo`.

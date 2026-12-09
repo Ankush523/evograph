@@ -249,7 +249,7 @@ One summary row per committed (and rejected) candidate:
 }
 ```
 
-For hackathon speed, cache key may be `(graph_version, node_id)` only. Finer hash is better if time.
+For the DBMS course project, the cache key may be `(graph_version, node_id)` only. A finer hash is better if time allows.
 
 ### Vector index
 
@@ -403,7 +403,7 @@ Auth: none for local demo. Bind localhost.
 
 ---
 
-## 8. Dashboard (what judges see)
+## 8. Dashboard
 
 Single page, dark, two columns.
 
@@ -558,7 +558,7 @@ The project is done when **all** of these are true:
 3. At least one enforced block fires in a recorded run.
 4. Guidance cache hit rate > 0 on a second pass of the same graph version.
 5. A rejected candidate does not become live.
-6. Judges can see the graph, a before/after task, and a MongoDB document.
+6. The DBMS course demo shows the graph, a before/after task, and the stored database records.
 
 If the LLM refiner is flaky: keep a **scripted demo edit** (the correct `verify_identity` enforced edge) that the gate still has to accept via real val scores. The loop is still real; the first commit can be deterministic so the recording cannot fail.
 

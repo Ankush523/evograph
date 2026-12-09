@@ -1,6 +1,6 @@
 """Recorded demo helper (PLAN Task 8).
 
-Runs the canonical offline demo path and prints a step-by-step script for judges.
+Runs the canonical offline demo path and prints a step-by-step script for the DBMS course project demo.
 
 Usage:
   python -m scripts.export_demo
